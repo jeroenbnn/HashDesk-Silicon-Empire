@@ -1,0 +1,530 @@
+<!doctype html>
+<html lang="nl" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HashDesk: Silicon Empire — Complete Game & Animation Studio</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700&display=swap" rel="stylesheet" />
+  <style>
+    body { font-family: 'DM Sans', system-ui, sans-serif; background: #0B1120; color: #F1F5F9; }
+    h1, h2, h3 { font-family: 'Plus Jakarta Sans', system-ui, sans-serif; }
+    .font-mono { font-family: 'JetBrains Mono', monospace; }
+    .checker { background-color: #131c31; background-image: linear-gradient(45deg, #1e293b 25%, transparent 25%), linear-gradient(-45deg, #1e293b 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #1e293b 75%), linear-gradient(-45deg, transparent 75%, #1e293b 75%); background-size: 16px 16px; background-position: 0 0, 0 8px, 8px -8px, -8px 0px; }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+  <header class="sticky top-0 z-30 bg-[#0B1120]/95 backdrop-blur border-b border-slate-800">
+    <div class="max-w-[1440px] mx-auto px-5 h-14 flex items-center justify-between gap-8">
+      <div class="text-base font-bold text-white whitespace-nowrap shrink-0">HashDesk: Silicon Empire</div>
+      <nav class="flex items-center gap-6 overflow-x-auto">
+        <button data-tab="assets" class="nav-btn py-4 text-sm font-medium border-b-2 border-[#F7931A] text-white whitespace-nowrap">Assets &amp; Animatie</button>
+        <button data-tab="economy" class="nav-btn py-4 text-sm font-medium border-b-2 border-transparent text-slate-400 hover:text-white whitespace-nowrap">Economy</button>
+        <button data-tab="code" class="nav-btn py-4 text-sm font-medium border-b-2 border-transparent text-slate-400 hover:text-white whitespace-nowrap">Code Builder</button>
+        <button data-tab="sandbox" class="nav-btn py-4 text-sm font-medium border-b-2 border-transparent text-slate-400 hover:text-white whitespace-nowrap">Sandbox &amp; Build</button>
+      </nav>
+      <div id="env-status" class="text-xs font-mono text-slate-400 whitespace-nowrap shrink-0">127.0.0.1:4848</div>
+    </div>
+  </header>
+
+  <main class="flex-1 max-w-[1440px] w-full mx-auto px-5 py-6">
+    <!-- TAB 1: ASSET & ANIMATION STUDIO -->
+    <section id="tab-assets" class="tab-panel active">
+      <div class="grid grid-cols-1 lg:grid-cols-[270px_1fr] gap-6 items-start">
+        <aside class="bg-[#0F172A] border border-slate-800 rounded-lg overflow-hidden">
+          <div class="px-4 py-3 border-b border-slate-800">
+            <h2 class="text-sm font-semibold text-white">16 Verplichte Presets</h2>
+            <p class="text-xs text-slate-400">2.5D Isometric 30° Style Lock</p>
+          </div>
+          <div id="preset-list" class="p-2 space-y-1 max-h-[700px] overflow-y-auto"></div>
+        </aside>
+
+        <div class="grid grid-cols-1 xl:grid-cols-[1.15fr_1fr] gap-6 items-start">
+          <div class="bg-[#0F172A] border border-slate-800 rounded-lg p-5 space-y-4">
+            <div class="flex items-center justify-between gap-2">
+              <div>
+                <h2 id="asset-title" class="text-base font-semibold text-white">Quantum Silicon Monolith</h2>
+                <div id="asset-meta" class="text-xs font-mono text-slate-400">rigs/rig_quantum_silicon_monolith · 8 frames · 12 FPS</div>
+              </div>
+              <div class="flex gap-1 bg-[#0B1120] p-1 rounded border border-slate-800 text-xs">
+                <button data-bg="checker" class="bg-btn px-2 py-1 rounded bg-slate-800 text-white">Alpha</button>
+                <button data-bg="dark" class="bg-btn px-2 py-1 rounded text-slate-400">Dark</button>
+                <button data-bg="light" class="bg-btn px-2 py-1 rounded text-slate-400">Light</button>
+              </div>
+            </div>
+            <div id="player-stage" class="h-[320px] rounded-md border border-slate-800 checker flex items-center justify-center relative">
+              <canvas id="sprite-canvas" width="320" height="320"></canvas>
+              <span id="frame-badge" class="absolute bottom-2 right-3 text-xs font-mono bg-[#0B1120]/85 px-2 py-0.5 rounded border border-slate-700">Frame 1 / 8</span>
+            </div>
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div class="flex items-center gap-1.5">
+                <button id="btn-prev" class="px-2.5 py-1.5 rounded bg-[#162033] border border-slate-700 text-xs">&lt;</button>
+                <button id="btn-play" class="px-3 py-1.5 rounded bg-[#162033] border border-slate-700 text-xs">Pauze</button>
+                <button id="btn-next" class="px-2.5 py-1.5 rounded bg-[#162033] border border-slate-700 text-xs">&gt;</button>
+              </div>
+              <div class="flex items-center gap-2 text-xs">
+                <label for="fps-range" class="text-slate-400">FPS</label>
+                <input id="fps-range" type="range" min="4" max="24" value="12" class="accent-[#06B6D4]" />
+                <span id="fps-val" class="font-mono w-6 text-right">12</span>
+              </div>
+              <button id="btn-align" class="px-3 py-1.5 rounded border border-[#06B6D4]/50 bg-[#06B6D4]/10 text-[#67E8F9] text-xs font-medium">Auto-Align &amp; Pack (256px)</button>
+            </div>
+          </div>
+
+          <div class="bg-[#0F172A] border border-slate-800 rounded-lg p-5 space-y-3 text-xs">
+            <div class="flex items-center justify-between">
+              <h3 class="text-sm font-semibold text-white">Gemini Generatie &amp; Opslag</h3>
+              <label class="flex items-center gap-1.5 text-slate-300">
+                <input id="style-lock" type="checkbox" checked class="accent-[#F7931A]" />
+                <span>Style Bible Lock</span>
+              </label>
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <div>
+                <label class="block text-slate-400 mb-1">Model</label>
+                <select id="img-model" class="w-full bg-[#0B1120] border border-slate-700 rounded p-2">
+                  <option value="gemini-nano-banana-3">gemini-nano-banana-3</option>
+                  <option value="gemini-3.1-flash-image">gemini-3.1-flash-image</option>
+                  <option value="gemini-3-pro-image">gemini-3-pro-image</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-slate-400 mb-1">Workflow</label>
+                <select id="img-workflow" class="w-full bg-[#0B1120] border border-slate-700 rounded p-2">
+                  <option value="strip">Sprite Strip (1-Click)</option>
+                  <option value="frame">Frame-by-Frame Ref Loop</option>
+                  <option value="static">Statisch PNG</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-slate-400 mb-1">Frames</label>
+                <select id="img-frames" class="w-full bg-[#0B1120] border border-slate-700 rounded p-2 font-mono">
+                  <option value="1">1</option><option value="4">4 (4:1)</option><option value="6">6</option><option value="8" selected>8 (8:1)</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-slate-400 mb-1">Resolutie</label>
+                <select id="img-size" class="w-full bg-[#0B1120] border border-slate-700 rounded p-2 font-mono">
+                  <option value="1K">1K</option><option value="2K">2K</option><option value="4K">4K</option>
+                </select>
+              </div>
+            </div>
+            <div>
+              <label class="block text-slate-400 mb-1">Prompt</label>
+              <textarea id="img-prompt" rows="4" class="w-full bg-[#0B1120] border border-slate-700 rounded p-2.5 text-slate-100"></textarea>
+            </div>
+            <div id="asset-msg" class="text-emerald-300 hidden"></div>
+            <div class="flex flex-wrap gap-2 pt-1">
+              <button id="btn-gen-img" class="flex-1 px-4 py-2 rounded bg-[#F7931A] text-[#0B1120] font-semibold">Genereer via Gemini</button>
+              <button id="btn-gen-seq" class="px-3 py-2 rounded border border-[#06B6D4]/50 text-[#67E8F9]">Frames 2..N</button>
+              <button id="btn-upscale" class="px-3 py-2 rounded border border-slate-700 bg-[#162033]">Upscale</button>
+              <button id="btn-save-asset" class="px-4 py-2 rounded border border-emerald-600/60 bg-emerald-600/15 text-emerald-300 font-medium">Opslaan</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: ECONOMY -->
+    <section id="tab-economy" class="tab-panel space-y-5">
+      <div class="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 class="text-lg font-semibold text-white">Economy &amp; Balance Designer</h2>
+          <p class="text-xs text-slate-400 font-mono">workspace/shared/game_config.json · 30-dagen Winst &amp; Cashflow Simulator</p>
+        </div>
+        <button id="btn-save-cfg" class="px-4 py-2 rounded bg-[#F7931A] text-[#0B1120] text-xs font-semibold">Opslaan naar game_config.json</button>
+      </div>
+      <div id="econ-warning" class="hidden rounded-lg border border-amber-500/60 bg-amber-950/40 p-3 text-xs text-amber-200"></div>
+      <div id="econ-kpis" class="grid grid-cols-2 lg:grid-cols-4 gap-3"></div>
+      <div class="bg-[#0F172A] border border-slate-800 rounded-lg p-4 space-y-3">
+        <div class="text-xs font-semibold text-white">JSON Config Editor (Live Simulatie)</div>
+        <textarea id="econ-json" rows="16" class="w-full bg-[#080D1A] border border-slate-800 rounded p-3 font-mono text-xs text-slate-200"></textarea>
+      </div>
+    </section>
+
+    <!-- TAB 3: AI CODE BUILDER -->
+    <section id="tab-code" class="tab-panel space-y-5">
+      <div class="bg-[#0F172A] border border-slate-800 rounded-lg p-5 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 class="text-lg font-semibold text-white">AI Game &amp; Code Builder</h2>
+            <p id="code-ctx" class="text-xs text-slate-400 font-mono">Automatische injectie van GAME_BIBLE.md + game_config.json + manifest.json</p>
+          </div>
+          <button id="btn-scaffold" class="px-4 py-2 rounded border border-[#06B6D4]/60 bg-[#06B6D4]/10 text-[#67E8F9] text-xs font-medium">Init Basisproject</button>
+        </div>
+        <div class="grid grid-cols-1 lg:grid-cols-[1fr_240px] gap-4">
+          <textarea id="code-prompt" rows="3" class="bg-[#0B1120] border border-slate-700 rounded p-3 text-xs" placeholder="Kies een fase of typ je opdracht...">Genereer Prisma schema en NestJS Core modules conform GAME_BIBLE.md Sectie F.</textarea>
+          <div class="space-y-2">
+            <select id="code-model" class="w-full bg-[#0B1120] border border-slate-700 rounded p-2 text-xs">
+              <option value="gemini-3.8-flash">gemini-3.8-flash (64K)</option>
+              <option value="gemini-4-argon">gemini-4-argon</option>
+              <option value="gemini-4-hydrogen">gemini-4-hydrogen</option>
+              <option value="gemini-3.1-pro-preview">gemini-3.1-pro-preview</option>
+            </select>
+            <button id="btn-gen-code" class="w-full py-2 rounded bg-[#F7931A] text-[#0B1120] text-xs font-semibold">Genereer &amp; Schrijf Code</button>
+          </div>
+        </div>
+        <div id="code-msg" class="text-xs text-emerald-300 hidden"></div>
+      </div>
+      <div class="grid grid-cols-1 lg:grid-cols-[270px_1fr] gap-5">
+        <div id="file-tree" class="bg-[#0F172A] border border-slate-800 rounded-lg p-3 max-h-[500px] overflow-y-auto font-mono text-xs space-y-1"></div>
+        <div class="bg-[#0F172A] border border-slate-800 rounded-lg overflow-hidden flex flex-col">
+          <div class="px-4 py-2.5 border-b border-slate-800 flex items-center justify-between text-xs">
+            <span id="editor-path" class="font-mono text-slate-200">shared/GAME_BIBLE.md</span>
+            <button id="btn-save-file" class="px-3 py-1 rounded bg-emerald-600/20 border border-emerald-600/50 text-emerald-300">Opslaan</button>
+          </div>
+          <textarea id="code-editor" rows="20" class="w-full bg-[#080D1A] p-4 font-mono text-xs text-slate-200 focus:outline-none"></textarea>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: SANDBOX & BUILD RUNNER -->
+    <section id="tab-sandbox" class="tab-panel space-y-5">
+      <div class="bg-[#0F172A] border border-slate-800 rounded-lg p-5 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <h2 class="text-base font-semibold text-white">Playable Animated Datacenter Sandbox</h2>
+          <select id="vp-select" class="bg-[#0B1120] border border-slate-700 rounded px-3 py-1.5 text-xs">
+            <option value="macos_dmg">macOS Desktop (+ Menu Bar Ticker)</option>
+            <option value="ios">iPhone Portrait (App Store Safe)</option>
+            <option value="ipados">iPad Split-View</option>
+            <option value="android_play">Android Play Store</option>
+            <option value="web">Web Portal (Shortlinks Actief)</option>
+          </select>
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-mono">
+          <div class="bg-[#0B1120] p-2.5 rounded border border-slate-800">Hashrate: <span id="sb-hs" class="text-[#06B6D4]">90 H/s</span></div>
+          <div class="bg-[#0B1120] p-2.5 rounded border border-slate-800">Temp: <span id="sb-temp" class="text-amber-300">48°C</span></div>
+          <div class="bg-[#0B1120] p-2.5 rounded border border-slate-800">HC: <span id="sb-hc" class="text-white">450</span></div>
+          <div class="bg-[#0B1120] p-2.5 rounded border border-slate-800">Sats: <span id="sb-sats" class="text-[#F7931A]">120</span></div>
+        </div>
+        <canvas id="sandbox-canvas" width="760" height="280" class="w-full rounded border border-slate-800 bg-[#080D1A]"></canvas>
+        <div class="flex flex-wrap gap-2 text-xs">
+          <button id="sb-cool" class="px-3 py-2 rounded border border-[#06B6D4]/50 bg-[#06B6D4]/15 text-[#67E8F9]">Koel (-20°C)</button>
+          <button id="sb-buy" class="px-3 py-2 rounded border border-slate-700 bg-[#162033]">Koop Rig (120 HC)</button>
+          <button id="sb-crack" class="px-3 py-2 rounded bg-[#F7931A] text-[#0B1120] font-semibold">Hash Breaker (+Sats)</button>
+        </div>
+      </div>
+
+      <div class="bg-[#0F172A] border border-slate-800 rounded-lg p-5 space-y-3">
+        <h3 class="text-sm font-semibold text-white">Mac &amp; Mobile Build Runner (Whitelisted Streaming Console)</h3>
+        <div class="flex flex-wrap gap-2 text-xs font-mono">
+          <button data-cmd="check_env" class="build-btn px-3 py-1.5 rounded bg-[#162033] border border-slate-700">check_env</button>
+          <button data-cmd="flutter_create" class="build-btn px-3 py-1.5 rounded bg-[#162033] border border-slate-700">flutter_create</button>
+          <button data-cmd="flutter_pub_get" class="build-btn px-3 py-1.5 rounded bg-[#162033] border border-slate-700">flutter_pub_get</button>
+          <button data-cmd="flutter_build_macos" class="build-btn px-3 py-1.5 rounded bg-[#162033] border border-slate-700">flutter_build_macos</button>
+          <button data-cmd="backend_install" class="build-btn px-3 py-1.5 rounded bg-[#162033] border border-slate-700">backend_install</button>
+          <button data-cmd="admin_install" class="build-btn px-3 py-1.5 rounded bg-[#162033] border border-slate-700">admin_install</button>
+        </div>
+        <pre id="build-console" class="h-48 overflow-y-auto bg-[#080D1A] border border-slate-800 rounded p-3 font-mono text-xs text-slate-200 whitespace-pre-wrap">Build Runner gereed (shell: false).\n</pre>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const STYLE_LOCK = 'HashDesk: Silicon Empire Style Bible Lock — 2.5D isometric 30-degree angle, Apple-inspired neo-cyberpunk minimalism, #0F172A, #F7931A, #06B6D4.';
+    const PRESETS = [
+      { name: 'Lvl 1: Heater-Gen Legacy Rig (Anim)', cat: 'rigs', slug: 'rig_heater_gen_legacy', frames: 4, fps: 10 },
+      { name: 'Lvl 2: Open-Frame Dual GPU Rig (Anim)', cat: 'rigs', slug: 'rig_open_frame_dual_gpu', frames: 4, fps: 12 },
+      { name: 'Lvl 3: Quantum Silicon Monolith (Anim)', cat: 'rigs', slug: 'rig_quantum_silicon_monolith', frames: 8, fps: 12 },
+      { name: 'Lvl 4: Cryo Immersion ASIC Tank (Anim)', cat: 'rigs', slug: 'rig_cryo_immersion_tank', frames: 8, fps: 12 },
+      { name: 'HashCredit Coin Spin (Anim)', cat: 'currency', slug: 'vfx_hashcredit_coin_spin', frames: 8, fps: 14 },
+      { name: 'Golden Satoshi Block Hover (Anim)', cat: 'currency', slug: 'vfx_golden_satoshi_block', frames: 4, fps: 8 },
+      { name: 'Liquid Nitrogen Cryo Burst VFX (Anim)', cat: 'vfx', slug: 'vfx_ln2_cryo_burst', frames: 8, fps: 16 },
+      { name: 'Overheat Smoke & Sparks VFX (Anim)', cat: 'vfx', slug: 'vfx_overheat_smoke_sparks', frames: 4, fps: 12 },
+      { name: 'Sponsor Airdrop Drone (Anim)', cat: 'vfx', slug: 'vfx_sponsor_airdrop_drone', frames: 4, fps: 14 },
+      { name: 'App Icoon (Squircle)', cat: 'icons', slug: 'app_icon_squircle', frames: 1, fps: 1 },
+      { name: 'macOS Menu Bar Template Icoon', cat: 'icons', slug: 'macos_menubar_template', frames: 1, fps: 1 },
+      { name: 'Env Lvl 1: Zolderkamer HQ (16:9)', cat: 'environments', slug: 'env_lvl1_attic_hq', frames: 1, fps: 1 },
+      { name: 'Env Lvl 2: Ondergrondse Bunker (16:9)', cat: 'environments', slug: 'env_lvl2_underground_bunker', frames: 1, fps: 1 },
+      { name: 'Env Lvl 3: Maanbasis (16:9)', cat: 'environments', slug: 'env_lvl3_moonbase_dome', frames: 1, fps: 1 },
+      { name: 'Sponsor Holo-Billboard', cat: 'ui', slug: 'sponsor_holo_billboard', frames: 1, fps: 1 },
+      { name: 'Circuit Overclock PCB Board', cat: 'minigames', slug: 'circuit_overclock_pcb_board', frames: 1, fps: 1 },
+    ];
+
+    let currentPreset = PRESETS[2];
+    let playing = true;
+    let frameIdx = 0;
+    let sheetImg = null;
+    let sheetDataUrl = '';
+    let activeFilePath = 'shared/GAME_BIBLE.md';
+
+    // Tab switching
+    document.querySelectorAll('.nav-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.nav-btn').forEach((b) => b.classList.replace('border-[#F7931A]', 'border-transparent') || b.classList.replace('text-white', 'text-slate-400'));
+        btn.classList.replace('border-transparent', 'border-[#F7931A]');
+        btn.classList.replace('text-slate-400', 'text-white');
+        document.querySelectorAll('.tab-panel').forEach((p) => p.classList.remove('active'));
+        document.getElementById('tab-' + btn.dataset.tab).classList.add('active');
+      });
+    });
+
+    // Procedural demo sprite sheet generator
+    function makeDemoSheet(frames) {
+      const c = document.createElement('canvas');
+      c.width = 256 * frames;
+      c.height = 256;
+      const ctx = c.getContext('2d');
+      for (let i = 0; i < frames; i++) {
+        const phase = (i / Math.max(1, frames)) * Math.PI * 2;
+        const ox = i * 256 + 128;
+        const oy = 138 + Math.sin(phase) * 6;
+        ctx.fillStyle = '#1E293B';
+        ctx.strokeStyle = '#06B6D4';
+        ctx.lineWidth = 3;
+        ctx.fillRect(ox - 42, oy - 48, 84, 84);
+        ctx.strokeRect(ox - 42, oy - 48, 84, 84);
+        ctx.fillStyle = '#F7931A';
+        ctx.beginPath();
+        ctx.arc(ox, oy - 6, 10 + Math.sin(phase) * 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      return c.toDataURL('image/png');
+    }
+
+    function loadSheet(url) {
+      sheetDataUrl = url;
+      const im = new Image();
+      im.onload = () => { sheetImg = im; renderPlayer(); };
+      im.src = url;
+    }
+
+    function renderPlayer() {
+      const canvas = document.getElementById('sprite-canvas');
+      const ctx = canvas.getContext('2d');
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      const count = Number(document.getElementById('img-frames').value) || 1;
+      document.getElementById('frame-badge').textContent = `Frame ${(frameIdx % count) + 1} / ${count}`;
+      if (!sheetImg) return;
+      const sw = sheetImg.width / count;
+      ctx.drawImage(sheetImg, (frameIdx % count) * sw, 0, sw, sheetImg.height, 32, 32, 256, 256);
+    }
+
+    const presetList = document.getElementById('preset-list');
+    PRESETS.forEach((p) => {
+      const b = document.createElement('button');
+      b.className = 'w-full text-left px-2.5 py-2 rounded text-xs text-slate-300 hover:bg-slate-800 flex justify-between';
+      b.textContent = p.name;
+      b.onclick = () => {
+        currentPreset = p;
+        document.getElementById('asset-title').textContent = p.name;
+        document.getElementById('img-frames').value = String(p.frames);
+        document.getElementById('fps-range').value = String(p.fps);
+        document.getElementById('fps-val').textContent = String(p.fps);
+        document.getElementById('img-prompt').value = `${p.frames}-frame isometric 30-degree asset for ${p.name}, transparent background.`;
+        document.getElementById('asset-meta').textContent = `${p.cat}/${p.slug} · ${p.frames} frames · ${p.fps} FPS`;
+        loadSheet(makeDemoSheet(p.frames));
+      };
+      presetList.appendChild(b);
+    });
+
+    loadSheet(makeDemoSheet(currentPreset.frames));
+    document.getElementById('img-prompt').value = '8-frame horizontal isometric sprite sheet for Quantum Silicon Monolith, transparent background.';
+
+    setInterval(() => {
+      if (!playing) return;
+      const count = Number(document.getElementById('img-frames').value) || 1;
+      if (count > 1) { frameIdx = (frameIdx + 1) % count; renderPlayer(); }
+    }, 100);
+
+    document.getElementById('btn-play').onclick = () => { playing = !playing; document.getElementById('btn-play').textContent = playing ? 'Pauze' : 'Afspelen'; };
+    document.getElementById('btn-prev').onclick = () => { playing = false; frameIdx = Math.max(0, frameIdx - 1); renderPlayer(); };
+    document.getElementById('btn-next').onclick = () => { playing = false; frameIdx += 1; renderPlayer(); };
+    document.getElementById('fps-range').oninput = (e) => { document.getElementById('fps-val').textContent = e.target.value; };
+
+    document.getElementById('btn-align').onclick = () => {
+      if (!sheetImg) return;
+      const count = Number(document.getElementById('img-frames').value) || 1;
+      const sw = Math.floor(sheetImg.width / count);
+      const out = document.createElement('canvas');
+      out.width = 256 * count;
+      out.height = 256;
+      const octx = out.getContext('2d');
+      for (let i = 0; i < count; i++) {
+        octx.drawImage(sheetImg, i * sw, 0, sw, sheetImg.height, i * 256 + 16, 16, 224, 224);
+      }
+      loadSheet(out.toDataURL('image/png'));
+      const msg = document.getElementById('asset-msg');
+      msg.classList.remove('hidden');
+      msg.textContent = `Auto-Align & Re-Pack voltooid (${count} × 256px).`;
+    };
+
+    document.getElementById('btn-gen-img').onclick = async () => {
+      const msg = document.getElementById('asset-msg');
+      msg.classList.remove('hidden');
+      msg.textContent = 'Genereren via Gemini API...';
+      try {
+        const frames = Number(document.getElementById('img-frames').value) || 1;
+        const prompt = (document.getElementById('style-lock').checked ? STYLE_LOCK + ' ' : '') + document.getElementById('img-prompt').value;
+        const r = await fetch('/api/gemini/image', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model: document.getElementById('img-model').value,
+            prompt,
+            aspectRatio: frames >= 6 ? '8:1' : frames >= 4 ? '4:1' : '1:1',
+            imageSize: document.getElementById('img-size').value,
+            transparent: true,
+          }),
+        });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.error);
+        loadSheet(`data:${d.mimeType};base64,${d.base64}`);
+        msg.textContent = 'Gegenereerd via ' + d.modelUsed;
+      } catch (e) { msg.textContent = 'Fout: ' + e.message; }
+    };
+
+    document.getElementById('btn-save-asset').onclick = async () => {
+      const frames = Number(document.getElementById('img-frames').value) || 1;
+      const fps = Number(document.getElementById('fps-range').value) || 12;
+      const url = frames > 1 ? '/api/assets/save-animation' : '/api/assets/save-static';
+      const payload = frames > 1
+        ? { category: currentPreset.cat, slug: currentPreset.slug, base64SheetPng: sheetDataUrl, atlas: { frameWidth: 256, frameHeight: 256, frameCount: frames, columns: frames, rows: 1, fps, loop: true } }
+        : { category: currentPreset.cat, slug: currentPreset.slug, base64Png: sheetDataUrl };
+      const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+      const d = await r.json();
+      const msg = document.getElementById('asset-msg');
+      msg.classList.remove('hidden');
+      msg.textContent = r.ok ? 'Opgeslagen in ./workspace/game-client/assets/ (manifest bijgewerkt).' : d.error;
+    };
+
+    // Economy load & live simulator
+    function simulateEcon(cfg) {
+      const g = cfg.global;
+      const rev30 = ((g.dau * g.rewardedAdsPerDauPerDay / 1000) * g.adCpmUsd * 30) + g.sponsorMonthlyUsd;
+      const sats30 = g.dau * (g.goldenBlockChancePct / 100) * 0.45 * g.goldenBlockRewardSats * 30 + (g.weeklyLeaderboardPotSats / 7) * 30;
+      const pay30 = (sats30 / 1e8) * g.btcPriceUsd;
+      const net = rev30 - pay30;
+      const margin = rev30 > 0 ? (net / rev30) * 100 : 0;
+      const kpis = document.getElementById('econ-kpis');
+      kpis.innerHTML = '';
+      [
+        ['30d Omzet', '$' + rev30.toFixed(2)],
+        ['30d Sats Payout', '$' + pay30.toFixed(2)],
+        ['30d Netto Winst', '$' + net.toFixed(2)],
+        ['Winstmarge', margin.toFixed(1) + '%'],
+      ].forEach(([l, v]) => {
+        const div = document.createElement('div');
+        div.className = 'bg-[#0F172A] border border-slate-800 rounded-lg p-3';
+        const lEl = document.createElement('div'); lEl.className = 'text-xs text-slate-400'; lEl.textContent = l;
+        const vEl = document.createElement('div'); vEl.className = 'text-lg font-mono font-semibold text-white mt-1'; vEl.textContent = v;
+        div.append(lEl, vEl);
+        kpis.appendChild(div);
+      });
+      const warn = document.getElementById('econ-warning');
+      if (margin < g.minTargetProfitMarginPct) {
+        warn.classList.remove('hidden');
+        warn.textContent = `Waarschuwing: Winstmarge (${margin.toFixed(1)}%) ligt onder doelgrens (${g.minTargetProfitMarginPct}%).`;
+      } else { warn.classList.add('hidden'); }
+    }
+
+    async function loadConfig() {
+      const cfg = await (await fetch('/api/config')).json();
+      document.getElementById('econ-json').value = JSON.stringify(cfg, null, 2);
+      simulateEcon(cfg);
+    }
+    loadConfig();
+
+    document.getElementById('econ-json').oninput = (e) => {
+      try { simulateEcon(JSON.parse(e.target.value)); } catch {}
+    };
+    document.getElementById('btn-save-cfg').onclick = async () => {
+      const parsed = JSON.parse(document.getElementById('econ-json').value);
+      await fetch('/api/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(parsed) });
+      simulateEcon(parsed);
+    };
+
+    // Code Builder & Explorer
+    async function loadTree() {
+      const data = await (await fetch('/api/workspace/tree')).json();
+      const el = document.getElementById('file-tree');
+      el.innerHTML = '';
+      const addNodes = (nodes, pad = 0) => {
+        nodes.forEach((n) => {
+          const btn = document.createElement('button');
+          btn.style.paddingLeft = pad + 'px';
+          btn.className = 'block w-full text-left py-1 text-slate-300 hover:text-white truncate';
+          btn.textContent = (n.type === 'dir' ? '[dir] ' : '') + n.name;
+          if (n.type === 'file' && !n.name.endsWith('.png')) {
+            btn.onclick = () => openWorkspaceFile(n.path);
+          }
+          el.appendChild(btn);
+          if (n.children) addNodes(n.children, pad + 12);
+        });
+      };
+      addNodes(data.tree || []);
+    }
+    async function openWorkspaceFile(p) {
+      activeFilePath = p;
+      document.getElementById('editor-path').textContent = p;
+      const d = await (await fetch('/api/workspace/file?path=' + encodeURIComponent(p))).json();
+      document.getElementById('code-editor').value = d.content || '';
+    }
+    loadTree();
+    openWorkspaceFile('shared/GAME_BIBLE.md');
+
+    document.getElementById('btn-scaffold').onclick = async () => {
+      const d = await (await fetch('/api/workspace/scaffold', { method: 'POST' })).json();
+      const msg = document.getElementById('code-msg');
+      msg.classList.remove('hidden');
+      msg.textContent = 'Basisproject aangemaakt: ' + (d.written || []).join(', ');
+      loadTree();
+    };
+    document.getElementById('btn-save-file').onclick = async () => {
+      await fetch('/api/workspace/file', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: activeFilePath, content: document.getElementById('code-editor').value }),
+      });
+    };
+    document.getElementById('btn-gen-code').onclick = async () => {
+      const msg = document.getElementById('code-msg');
+      msg.classList.remove('hidden');
+      msg.textContent = 'Code genereren met automatische GAME_BIBLE + Manifest context...';
+      const r = await fetch('/api/gemini/code', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: document.getElementById('code-model').value, prompt: document.getElementById('code-prompt').value }),
+      });
+      const d = await r.json();
+      msg.textContent = r.ok ? `${d.summary} (${d.writtenFiles.length} bestanden)` : 'Fout: ' + d.error;
+      loadTree();
+    };
+
+    // Sandbox & Build Runner
+    let sbTemp = 48, sbHC = 450, sbSats = 120, sbRigs = 2;
+    function updateSandboxHud() {
+      const hs = Math.round(sbRigs * 45 * (sbTemp >= 90 ? 0.4 : 1));
+      document.getElementById('sb-hs').textContent = hs + ' H/s';
+      document.getElementById('sb-temp').textContent = sbTemp.toFixed(1) + '°C';
+      document.getElementById('sb-hc').textContent = String(Math.floor(sbHC));
+      document.getElementById('sb-sats').textContent = String(sbSats);
+      const c = document.getElementById('sandbox-canvas');
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#080D1A'; ctx.fillRect(0, 0, c.width, c.height);
+      for (let i = 0; i < sbRigs; i++) {
+        const x = 90 + i * 145;
+        ctx.fillStyle = '#1E293B'; ctx.strokeStyle = sbTemp >= 75 ? '#F7931A' : '#06B6D4'; ctx.lineWidth = 2;
+        ctx.fillRect(x, 110, 76, 96); ctx.strokeRect(x, 110, 76, 96);
+      }
+    }
+    setInterval(() => { sbTemp = Math.min(100, sbTemp + sbRigs * 0.25); sbHC += sbRigs * 4; updateSandboxHud(); }, 1000);
+    document.getElementById('sb-cool').onclick = () => { sbTemp = Math.max(24, sbTemp - 20); updateSandboxHud(); };
+    document.getElementById('sb-buy').onclick = () => { if (sbHC >= 120 && sbRigs < 4) { sbHC -= 120; sbRigs++; updateSandboxHud(); } };
+    document.getElementById('sb-crack').onclick = () => { sbHC += 200; sbSats += 25; updateSandboxHud(); };
+
+    document.querySelectorAll('.build-btn').forEach((btn) => {
+      btn.onclick = () => {
+        const pre = document.getElementById('build-console');
+        const es = new EventSource('/api/build/run/' + btn.dataset.cmd);
+        es.addEventListener('log', (e) => { pre.textContent += JSON.parse(e.data).text; pre.scrollTop = pre.scrollHeight; });
+        es.addEventListener('done', () => es.close());
+        es.onerror = () => es.close();
+      };
+    });
+  </script>
+</body>
+</html>

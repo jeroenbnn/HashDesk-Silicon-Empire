@@ -1,0 +1,13 @@
+{
+  "name": "rig_quantum_silicon_monolith",
+  "category": "rigs",
+  "sheetFile": "rig_quantum_silicon_monolith_sheet.png",
+  "frameWidth": 256,
+  "frameHeight": 256,
+  "frameCount": 8,
+  "columns": 8,
+  "rows": 1,
+  "fps": 12,
+  "loop": true,
+  "updatedAt": "2026-12-24T23:49:34.183Z"
+}

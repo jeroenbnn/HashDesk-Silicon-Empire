@@ -1,0 +1,6 @@
+{
+  "name": "HashDesk: Silicon Empire — Game & Animation Studio",
+  "description": "Complete game asset, sprite animation, economy simulation, AI code generation, and playable sandbox studio for HashDesk: Silicon Empire.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
