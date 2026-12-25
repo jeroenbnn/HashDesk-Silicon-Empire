@@ -27,37 +27,9 @@ import {
   findAlphaBoundingBox,
 } from '../lib/spriteUtils';
 import { createProceduralSpriteSheetDataUrl } from '../lib/proceduralSprites';
+import type { MergedAssetManifest } from '../lib/assetVault';
 
-export interface ManifestAssetData {
-  updatedAt: string;
-  images: Array<{
-    name: string;
-    category: string;
-    relativePath: string;
-    url: string;
-    sizeBytes: number;
-  }>;
-  animations: Array<{
-    name: string;
-    category: string;
-    sheetPath: string;
-    sheetUrl: string;
-    atlasPath: string;
-    atlas: {
-      name: string;
-      category: string;
-      sheetFile: string;
-      frameWidth: number;
-      frameHeight: number;
-      frameCount: number;
-      columns: number;
-      rows: number;
-      fps: number;
-      loop: boolean;
-      updatedAt: string;
-    };
-  }>;
-}
+export type ManifestAssetData = MergedAssetManifest;
 
 interface AssetStudioTabProps {
   manifest: ManifestAssetData | null;
@@ -268,10 +240,10 @@ export const AssetStudioTab: React.FC<AssetStudioTabProps> = ({
     const savedAnim = manifest?.animations.find((a) => a.name === preset.slug);
     const savedImg = manifest?.images.find((i) => i.name === preset.slug);
     if (savedAnim) {
-      setSheetDataUrl(`${savedAnim.sheetUrl}?t=${Date.now()}`);
+      setSheetDataUrl(savedAnim.inlineDataUrl || `${savedAnim.sheetUrl}?t=${Date.now()}`);
       setIsAligned(true);
     } else if (savedImg) {
-      setSheetDataUrl(`${savedImg.url}?t=${Date.now()}`);
+      setSheetDataUrl(savedImg.inlineDataUrl || `${savedImg.url}?t=${Date.now()}`);
       setIsAligned(false);
     } else {
       const demoUrl = createProceduralSpriteSheetDataUrl(
@@ -361,6 +333,20 @@ export const AssetStudioTab: React.FC<AssetStudioTabProps> = ({
     throw new Error('Time-out bij wachten op Gemini afbeelding.');
   }
 
+  async function ensureInlinePngDataUrl(urlOrData: string, maxDim = 1024): Promise<string> {
+    if (urlOrData.startsWith('data:image/png;base64,')) return urlOrData;
+    const img = await loadImageElement(urlOrData);
+    const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+    const w = Math.max(1, Math.round(img.naturalWidth * scale));
+    const h = Math.max(1, Math.round(img.naturalHeight * scale));
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext('2d');
+    ctx?.drawImage(img, 0, 0, w, h);
+    return c.toDataURL('image/png');
+  }
+
   async function handleGeneratePrimary() {
     setErrorMessage('');
     setStatusMessage('');
@@ -376,9 +362,24 @@ export const AssetStudioTab: React.FC<AssetStudioTabProps> = ({
           ),
           aspectRatio: stripRatio,
         });
-        setSheetDataUrl(res.previewUrl);
-        setIsAligned(false);
-        setStatusMessage(`Sprite strip gegenereerd met ${res.modelUsed}. Gebruik "Auto-Align & Pack" of sla direct op.`);
+        setBusyMessage('Uitlijnen (256×256) en automatisch bewaren in Assets & Sandbox...');
+        const loaded = await loadImageElement(res.previewUrl);
+        const alignedDataUrl = autoAlignSpriteSheet(loaded, frameCount, cellSize);
+        setSheetDataUrl(alignedDataUrl);
+        setIsAligned(true);
+        const nextManifest = await saveAssetToServer({
+          category: customCategory,
+          slug: customSlug,
+          isAnimated: frameCount > 1,
+          sourceUrlOrData: alignedDataUrl,
+          frameCount,
+          fps,
+          cellSize,
+        });
+        onManifestUpdated(nextManifest);
+        setStatusMessage(
+          `Sprite strip gegenereerd (${res.modelUsed}), uitgelijnd én direct bewaard voor Assets & Sandbox!`
+        );
       } else if (workflow === 'frame_by_frame') {
         setBusyMessage(`Base Frame 1 genereren via ${model}...`);
         const res = await callGeminiImageJob({
@@ -388,9 +389,10 @@ export const AssetStudioTab: React.FC<AssetStudioTabProps> = ({
           ),
           aspectRatio: '1:1',
         });
-        setBaseFrameDataUrl(res.previewUrl);
-        setReferenceDataUrl(res.previewUrl);
-        setSheetDataUrl(res.previewUrl);
+        const inlineData = await ensureInlinePngDataUrl(res.previewUrl, 1024);
+        setBaseFrameDataUrl(inlineData);
+        setReferenceDataUrl(inlineData);
+        setSheetDataUrl(inlineData);
         setFrameCount(1);
         setStatusMessage('Base Frame 1 gereed. Klik nu op "2. Genereer Frames 2..N" voor de sequentiële animatie-loop.');
       } else {
@@ -399,9 +401,21 @@ export const AssetStudioTab: React.FC<AssetStudioTabProps> = ({
           prompt: buildFullPrompt(prompt),
           aspectRatio,
         });
+        setBusyMessage('Afbeelding automatisch bewaren in Assets & Sandbox...');
+        const inlineData = await ensureInlinePngDataUrl(res.previewUrl, 1280);
         setFrameCount(1);
-        setSheetDataUrl(res.previewUrl);
-        setStatusMessage(`Statisch asset gegenereerd met ${res.modelUsed}.`);
+        setSheetDataUrl(inlineData);
+        const nextManifest = await saveAssetToServer({
+          category: customCategory,
+          slug: customSlug,
+          isAnimated: false,
+          sourceUrlOrData: inlineData,
+          frameCount: 1,
+          fps: 1,
+          cellSize,
+        });
+        onManifestUpdated(nextManifest);
+        setStatusMessage(`Statisch asset gegenereerd (${res.modelUsed}) én direct bewaard voor Assets & Sandbox!`);
       }
     } catch (err: any) {
       setErrorMessage(err?.message || 'Onbekende fout tijdens genereren.');
@@ -445,10 +459,21 @@ export const AssetStudioTab: React.FC<AssetStudioTabProps> = ({
         pctx.drawImage(im, idx * cellSize, 0, cellSize, cellSize);
       });
 
+      const packedDataUrl = packCanvas.toDataURL('image/png');
       setFrameCount(frames.length);
-      setSheetDataUrl(packCanvas.toDataURL('image/png'));
-      setIsAligned(false);
-      setStatusMessage(`${frames.length} consistente frames gepackt naar één sprite sheet.`);
+      setSheetDataUrl(packedDataUrl);
+      setIsAligned(true);
+      const nextManifest = await saveAssetToServer({
+        category: customCategory,
+        slug: customSlug,
+        isAnimated: true,
+        sourceUrlOrData: packedDataUrl,
+        frameCount: frames.length,
+        fps,
+        cellSize,
+      });
+      onManifestUpdated(nextManifest);
+      setStatusMessage(`${frames.length} consistente frames gepackt én direct bewaard in Assets & Sandbox.`);
     } catch (err: any) {
       setErrorMessage(err?.message || 'Sequentiële animatie mislukt.');
     } finally {
@@ -472,8 +497,19 @@ export const AssetStudioTab: React.FC<AssetStudioTabProps> = ({
         referenceSource: sheetDataUrl,
         task: 'UPSCALE',
       });
-      setSheetDataUrl(res.previewUrl);
-      setStatusMessage('Afbeelding succesvol ge-upscaled naar hoge resolutie.');
+      const upscaledInline = await ensureInlinePngDataUrl(res.previewUrl);
+      setSheetDataUrl(upscaledInline);
+      const nextManifest = await saveAssetToServer({
+        category: customCategory,
+        slug: customSlug,
+        isAnimated: frameCount > 1,
+        sourceUrlOrData: upscaledInline,
+        frameCount: frameCount > 1 ? frameCount : 1,
+        fps,
+        cellSize,
+      });
+      onManifestUpdated(nextManifest);
+      setStatusMessage('Afbeelding succesvol ge-upscaled én direct bewaard in Assets & Sandbox.');
     } catch (err: any) {
       setErrorMessage(err?.message || 'Upscale mislukt.');
     } finally {
@@ -506,6 +542,15 @@ export const AssetStudioTab: React.FC<AssetStudioTabProps> = ({
     cellSize: number;
   }): Promise<ManifestAssetData> {
     const isWorkspaceUrl = params.sourceUrlOrData.startsWith('/workspace-assets/');
+    let vaultDataUrl = params.sourceUrlOrData;
+    if (!vaultDataUrl.startsWith('data:image/png;base64,')) {
+      try {
+        vaultDataUrl = await ensureInlinePngDataUrl(params.sourceUrlOrData, 1280);
+      } catch {
+        // Fallback to original URL
+      }
+    }
+
     if (params.isAnimated && params.frameCount > 1) {
       const atlas = buildSpriteAtlas({
         name: params.slug,
@@ -523,18 +568,18 @@ export const AssetStudioTab: React.FC<AssetStudioTabProps> = ({
           category: params.category,
           slug: params.slug,
           sourceAssetUrl: isWorkspaceUrl ? params.sourceUrlOrData : undefined,
-          base64SheetPng: isWorkspaceUrl ? undefined : params.sourceUrlOrData,
+          base64SheetPng: isWorkspaceUrl ? undefined : vaultDataUrl,
           atlas,
         }),
       });
       const data = await parseJsonSafe(res);
       if (!res.ok) throw new Error(data.error || 'Animatie opslaan mislukt.');
-      if (onAssetCached && params.sourceUrlOrData.startsWith('data:image/png;base64,')) {
+      if (onAssetCached && vaultDataUrl.startsWith('data:image/png;base64,')) {
         onAssetCached({
           name: params.slug,
           category: params.category,
           isAnimated: true,
-          dataUrl: params.sourceUrlOrData,
+          dataUrl: vaultDataUrl,
           frameCount: params.frameCount,
           fps: params.fps,
           cellSize: params.cellSize,
@@ -550,17 +595,17 @@ export const AssetStudioTab: React.FC<AssetStudioTabProps> = ({
         category: params.category,
         slug: params.slug,
         sourceAssetUrl: isWorkspaceUrl ? params.sourceUrlOrData : undefined,
-        base64Png: isWorkspaceUrl ? undefined : params.sourceUrlOrData,
+        base64Png: isWorkspaceUrl ? undefined : vaultDataUrl,
       }),
     });
     const data = await parseJsonSafe(res);
     if (!res.ok) throw new Error(data.error || 'Statisch asset opslaan mislukt.');
-    if (onAssetCached && params.sourceUrlOrData.startsWith('data:image/png;base64,')) {
+    if (onAssetCached && vaultDataUrl.startsWith('data:image/png;base64,')) {
       onAssetCached({
         name: params.slug,
         category: params.category,
         isAnimated: false,
-        dataUrl: params.sourceUrlOrData,
+        dataUrl: vaultDataUrl,
       });
     }
     return data.manifest;
@@ -1361,72 +1406,79 @@ export const AssetStudioTab: React.FC<AssetStudioTabProps> = ({
               </div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3">
-                {manifest.animations.map((anim) => (
-                  <button
-                    key={anim.atlasPath}
-                    type="button"
-                    onClick={() => {
-                      setCustomSlug(anim.name);
-                      setCustomCategory(anim.category);
-                      setFrameCount(anim.atlas.frameCount);
-                      setFps(anim.atlas.fps);
-                      setWorkflow('strip');
-                      setSheetDataUrl(`${anim.sheetUrl}?t=${Date.now()}`);
-                      setStatusMessage(`Geladen vanuit workspace: ${anim.sheetPath}`);
-                    }}
-                    className="text-left p-3 rounded-md border border-slate-800 bg-[#0B1120] hover:border-[#06B6D4]/50 transition-colors space-y-2"
-                  >
-                    <div className="h-14 rounded checkerboard-bg flex items-center justify-center overflow-hidden p-1">
-                      <img
-                        src={anim.sheetUrl}
-                        alt={anim.name}
-                        referrerPolicy="no-referrer"
-                        className="max-h-full w-auto"
-                      />
-                    </div>
-                    <div>
-                      <div className="text-xs font-mono text-slate-200 truncate">{anim.name}</div>
-                      <div className="text-[11px] text-slate-400 font-mono tabular-nums mt-0.5">
-                        Anim · {anim.atlas.frameCount}f · {anim.atlas.fps} FPS · {anim.atlas.frameWidth}px
+                {manifest.animations.map((anim) => {
+                  const thumbSrc = anim.inlineDataUrl || `${anim.sheetUrl}?t=${encodeURIComponent(manifest.updatedAt)}`;
+                  return (
+                    <button
+                      key={anim.atlasPath}
+                      type="button"
+                      onClick={() => {
+                        setCustomSlug(anim.name);
+                        setCustomCategory(anim.category);
+                        setFrameCount(anim.atlas.frameCount);
+                        setFps(anim.atlas.fps);
+                        setWorkflow('strip');
+                        setSheetDataUrl(anim.inlineDataUrl || `${anim.sheetUrl}?t=${Date.now()}`);
+                        setStatusMessage(`Geladen vanuit opgeslagen assets: ${anim.name}`);
+                      }}
+                      className="text-left p-3 rounded-md border border-slate-800 bg-[#0B1120] hover:border-[#06B6D4]/50 transition-colors space-y-2"
+                    >
+                      <div className="h-16 rounded checkerboard-bg flex items-center justify-center overflow-hidden p-1">
+                        <img
+                          src={thumbSrc}
+                          alt={anim.name}
+                          referrerPolicy="no-referrer"
+                          className="max-h-full w-auto"
+                        />
                       </div>
-                    </div>
-                  </button>
-                ))}
+                      <div>
+                        <div className="text-xs font-mono text-slate-200 truncate">{anim.name}</div>
+                        <div className="text-[11px] text-slate-400 font-mono tabular-nums mt-0.5">
+                          Anim · {anim.atlas.frameCount}f · {anim.atlas.fps} FPS · {anim.atlas.frameWidth}px
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
 
-                {manifest.images.map((img) => (
-                  <button
-                    key={img.relativePath}
-                    type="button"
-                    onClick={() => {
-                      setCustomSlug(img.name);
-                      setCustomCategory(img.category);
-                      setFrameCount(1);
-                      setWorkflow('static');
-                      setSheetDataUrl(`${img.url}?t=${Date.now()}`);
-                      setReferenceDataUrl(`${img.url}?t=${Date.now()}`);
-                      setStatusMessage(`Statisch asset geladen als preview & referentie: ${img.relativePath}`);
-                    }}
-                    className="text-left p-3 rounded-md border border-slate-800 bg-[#0B1120] hover:border-[#06B6D4]/50 transition-colors space-y-2"
-                  >
-                    <div className="h-14 rounded checkerboard-bg flex items-center justify-center overflow-hidden p-1">
-                      <img
-                        src={img.url}
-                        alt={img.name}
-                        referrerPolicy="no-referrer"
-                        className="max-h-full w-auto"
-                      />
-                    </div>
-                    <div>
-                      <div className="text-xs font-mono text-slate-200 truncate flex items-center gap-1">
-                        <ImageIcon className="w-3 h-3 text-slate-500 shrink-0" />
-                        <span className="truncate">{img.name}</span>
+                {manifest.images.map((img) => {
+                  const thumbSrc = img.inlineDataUrl || `${img.url}?t=${encodeURIComponent(manifest.updatedAt)}`;
+                  return (
+                    <button
+                      key={img.relativePath}
+                      type="button"
+                      onClick={() => {
+                        setCustomSlug(img.name);
+                        setCustomCategory(img.category);
+                        setFrameCount(1);
+                        setWorkflow('static');
+                        const src = img.inlineDataUrl || `${img.url}?t=${Date.now()}`;
+                        setSheetDataUrl(src);
+                        setReferenceDataUrl(src);
+                        setStatusMessage(`Statisch asset geladen als preview & referentie: ${img.name}`);
+                      }}
+                      className="text-left p-3 rounded-md border border-slate-800 bg-[#0B1120] hover:border-[#06B6D4]/50 transition-colors space-y-2"
+                    >
+                      <div className="h-16 rounded checkerboard-bg flex items-center justify-center overflow-hidden p-1">
+                        <img
+                          src={thumbSrc}
+                          alt={img.name}
+                          referrerPolicy="no-referrer"
+                          className="max-h-full w-auto"
+                        />
                       </div>
-                      <div className="text-[11px] text-slate-400 font-mono tabular-nums mt-0.5">
-                        Statisch · {img.category} · {(img.sizeBytes / 1024).toFixed(1)} KB
+                      <div>
+                        <div className="text-xs font-mono text-slate-200 truncate flex items-center gap-1">
+                          <ImageIcon className="w-3 h-3 text-slate-500 shrink-0" />
+                          <span className="truncate">{img.name}</span>
+                        </div>
+                        <div className="text-[11px] text-slate-400 font-mono tabular-nums mt-0.5">
+                          Statisch · {img.category} · {(img.sizeBytes / 1024).toFixed(1)} KB
+                        </div>
                       </div>
-                    </div>
-                  </button>
-                ))}
+                    </button>
+                  );
+                })}
               </div>
             )}
           </section>

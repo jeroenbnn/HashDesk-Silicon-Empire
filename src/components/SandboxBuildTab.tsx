@@ -11,11 +11,13 @@ import {
   ShieldCheck,
   Smartphone,
   Snowflake,
+  Square,
   Tablet,
   Terminal,
   Zap,
 } from 'lucide-react';
 import type { GameConfig, PlatformKey } from '../lib/gameBible';
+import { getEnvironmentSlugForTier } from '../lib/assetVault';
 import { getActiveShortlinksForPlatform } from '../lib/economy';
 import {
   DATACENTER_TIERS,
@@ -140,12 +142,17 @@ export const SandboxBuildTab: React.FC<SandboxBuildTabProps> = ({
     'Build Runner gereed (strikt whitelisted zonder shell: true).\nKlik op "check_env" om Node, Flutter, Xcode en Docker te verifiëren.\n'
   );
   const [runningCmd, setRunningCmd] = useState<string>('');
+  const [pipelineRunning, setPipelineRunning] = useState<boolean>(false);
+  const pipelineCancelRef = useRef<boolean>(false);
+  const activeEventSourceRef = useRef<EventSource | null>(null);
   const consolePreRef = useRef<HTMLPreElement | null>(null);
 
-  // Loaded sprite images cache from workspace manifest
+  // Loaded sprite sheets & static images cache from workspace manifest + IndexedDB vault
   const loadedSheetsRef = useRef<
     Record<string, { img: HTMLImageElement; frameCount: number; fps: number }>
   >({});
+  const loadedImagesRef = useRef<Record<string, HTMLImageElement>>({});
+  const [loadedAssetsVersion, setLoadedAssetsVersion] = useState<number>(0);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -177,7 +184,7 @@ export const SandboxBuildTab: React.FC<SandboxBuildTabProps> = ({
     setEventLog((prev) => [msg, ...prev].slice(0, 6));
   }
 
-  // Preload any saved animated sprite sheets from manifest.json
+  // Preload ALL saved animated sprite sheets AND static images from manifest + IndexedDB vault
   useEffect(() => {
     if (!manifest) return;
     for (const anim of manifest.animations) {
@@ -189,8 +196,18 @@ export const SandboxBuildTab: React.FC<SandboxBuildTabProps> = ({
           frameCount: anim.atlas.frameCount,
           fps: anim.atlas.fps,
         };
+        setLoadedAssetsVersion((v) => v + 1);
       };
-      img.src = `${anim.sheetUrl}?t=${Date.now()}`;
+      img.src = anim.inlineDataUrl || `${anim.sheetUrl}?t=${encodeURIComponent(manifest.updatedAt)}`;
+    }
+    for (const staticImg of manifest.images) {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        loadedImagesRef.current[staticImg.name] = img;
+        setLoadedAssetsVersion((v) => v + 1);
+      };
+      img.src = staticImg.inlineDataUrl || `${staticImg.url}?t=${encodeURIComponent(manifest.updatedAt)}`;
     }
   }, [manifest]);
 
@@ -323,7 +340,9 @@ export const SandboxBuildTab: React.FC<SandboxBuildTabProps> = ({
       const H = canvas.height;
       const sec = now / 1000;
 
-      // Environment backdrop by Tier
+      // Environment backdrop by Tier (real generated 16:9 image if saved, else sleek dark gradient)
+      const envSlug = getEnvironmentSlugForTier(st.tier.id);
+      const envImg = loadedImagesRef.current[envSlug];
       const grad = ctx.createLinearGradient(0, 0, 0, H);
       if (st.tier.id === 'attic') {
         grad.addColorStop(0, '#131A2C');
@@ -337,6 +356,19 @@ export const SandboxBuildTab: React.FC<SandboxBuildTabProps> = ({
       }
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, W, H);
+
+      if (envImg && envImg.complete && envImg.naturalWidth > 0) {
+        ctx.save();
+        ctx.globalAlpha = 0.72;
+        ctx.drawImage(envImg, 0, 0, W, H);
+        ctx.restore();
+        const vignette = ctx.createLinearGradient(0, 0, 0, H);
+        vignette.addColorStop(0, 'rgba(8, 13, 26, 0.45)');
+        vignette.addColorStop(0.5, 'rgba(8, 13, 26, 0.12)');
+        vignette.addColorStop(1, 'rgba(8, 13, 26, 0.52)');
+        ctx.fillStyle = vignette;
+        ctx.fillRect(0, 0, W, H);
+      }
 
       // Subtle isometric floor grid
       ctx.strokeStyle =
@@ -355,20 +387,25 @@ export const SandboxBuildTab: React.FC<SandboxBuildTabProps> = ({
         ctx.stroke();
       }
 
-      // Wall Sponsor Holo-Billboard
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
-      ctx.strokeStyle = 'rgba(6, 182, 212, 0.55)';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.roundRect(W - 235, 16, 218, 54, 6);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#06B6D4';
-      ctx.font = '600 10px "JetBrains Mono", monospace';
-      ctx.fillText('HOLO-SPONSOR BILLBOARD', W - 222, 34);
-      ctx.fillStyle = '#E2E8F0';
-      ctx.font = '500 11px "DM Sans", sans-serif';
-      ctx.fillText('Silicon Cloud Hosting · +2x LN2', W - 222, 54);
+      // Wall Sponsor Holo-Billboard (uses generated sponsor_holo_billboard image if saved)
+      const billboardImg = loadedImagesRef.current['sponsor_holo_billboard'];
+      if (billboardImg && billboardImg.complete && billboardImg.naturalWidth > 0) {
+        ctx.drawImage(billboardImg, W - 235, 10, 220, 68);
+      } else {
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+        ctx.strokeStyle = 'rgba(6, 182, 212, 0.55)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.roundRect(W - 235, 16, 218, 54, 6);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#06B6D4';
+        ctx.font = '600 10px "JetBrains Mono", monospace';
+        ctx.fillText('HOLO-SPONSOR BILLBOARD', W - 222, 34);
+        ctx.fillStyle = '#E2E8F0';
+        ctx.font = '500 11px "DM Sans", sans-serif';
+        ctx.fillText('Silicon Cloud Hosting · +2x LN2', W - 222, 54);
+      }
 
       // Environment badge text
       ctx.fillStyle = '#94A3B8';
@@ -446,13 +483,44 @@ export const SandboxBuildTab: React.FC<SandboxBuildTabProps> = ({
         }
       }
 
-      // Liquid Nitrogen Cryo Burst VFX overlay when cooled
+      // Liquid Nitrogen Cryo Burst VFX overlay when cooled (real saved sheet if present)
       if (st.cryoFlashTicks > 0) {
-        const fIdx = (8 - st.cryoFlashTicks) % 8;
-        ctx.save();
-        ctx.translate(W / 2 - 100, H / 2 - 100);
-        drawProceduralAssetFrame(ctx, 'vfx_ln2_cryo_burst', fIdx, 8, 200);
-        ctx.restore();
+        const cryoSheet = loadedSheetsRef.current['vfx_ln2_cryo_burst'];
+        if (cryoSheet) {
+          const fIdx = (8 - st.cryoFlashTicks) % cryoSheet.frameCount;
+          const fw = cryoSheet.img.width / cryoSheet.frameCount;
+          ctx.drawImage(
+            cryoSheet.img,
+            fIdx * fw,
+            0,
+            fw,
+            cryoSheet.img.height,
+            W / 2 - 110,
+            H / 2 - 110,
+            220,
+            220
+          );
+        } else {
+          const fIdx = (8 - st.cryoFlashTicks) % 8;
+          ctx.save();
+          ctx.translate(W / 2 - 100, H / 2 - 100);
+          drawProceduralAssetFrame(ctx, 'vfx_ln2_cryo_burst', fIdx, 8, 200);
+          ctx.restore();
+        }
+      }
+
+      // Live HashCredit Coin & Golden Satoshi Block badges if generated
+      const coinSheet = loadedSheetsRef.current['vfx_hashcredit_coin_spin'];
+      if (coinSheet) {
+        const fIdx = Math.floor(sec * coinSheet.fps) % coinSheet.frameCount;
+        const fw = coinSheet.img.width / coinSheet.frameCount;
+        ctx.drawImage(coinSheet.img, fIdx * fw, 0, fw, coinSheet.img.height, 14, H - 52, 40, 40);
+      }
+      const satBlockSheet = loadedSheetsRef.current['vfx_golden_satoshi_block'];
+      if (satBlockSheet) {
+        const fIdx = Math.floor(sec * satBlockSheet.fps) % satBlockSheet.frameCount;
+        const fw = satBlockSheet.img.width / satBlockSheet.frameCount;
+        ctx.drawImage(satBlockSheet.img, fIdx * fw, 0, fw, satBlockSheet.img.height, 58, H - 52, 40, 40);
       }
 
       // Sponsor Airdrop Drone flying across top corridor
@@ -609,37 +677,101 @@ export const SandboxBuildTab: React.FC<SandboxBuildTabProps> = ({
     }
   }
 
-  function handleRunBuildCommand(commandKey: string) {
-    if (runningCmd) return;
-    setRunningCmd(commandKey);
-    setConsoleLog((prev) => `${prev}\n> Start whitelisted commando: ${commandKey}\n`);
+  function runSingleBuildCommandAsync(commandKey: string): Promise<number> {
+    return new Promise((resolve) => {
+      setRunningCmd(commandKey);
+      setConsoleLog((prev) => `${prev}\n> Start whitelisted commando: ${commandKey}\n`);
 
-    const evtSource = new EventSource(`/api/build/run/${encodeURIComponent(commandKey)}`);
-    evtSource.addEventListener('log', (ev) => {
-      try {
-        const data = JSON.parse((ev as MessageEvent).data);
-        setConsoleLog((prev) => prev + data.text);
-        window.setTimeout(() => {
-          if (consolePreRef.current) {
-            consolePreRef.current.scrollTop = consolePreRef.current.scrollHeight;
-          }
-        }, 20);
-      } catch {
-        // Ignore parse error
-      }
+      const evtSource = new EventSource(`/api/build/run/${encodeURIComponent(commandKey)}`);
+      activeEventSourceRef.current = evtSource;
+
+      evtSource.addEventListener('log', (ev) => {
+        try {
+          const data = JSON.parse((ev as MessageEvent).data);
+          setConsoleLog((prev) => prev + data.text);
+          window.setTimeout(() => {
+            if (consolePreRef.current) {
+              consolePreRef.current.scrollTop = consolePreRef.current.scrollHeight;
+            }
+          }, 20);
+        } catch {
+          // Ignore parse error
+        }
+      });
+
+      evtSource.addEventListener('done', (ev) => {
+        evtSource.close();
+        activeEventSourceRef.current = null;
+        setRunningCmd('');
+        let code = 0;
+        try {
+          code = Number(JSON.parse((ev as MessageEvent).data)?.exitCode ?? 0);
+        } catch {
+          code = 0;
+        }
+        resolve(code);
+      });
+
+      evtSource.onerror = () => {
+        evtSource.close();
+        activeEventSourceRef.current = null;
+        setRunningCmd('');
+        resolve(1);
+      };
     });
-    evtSource.addEventListener('done', () => {
-      evtSource.close();
-      setRunningCmd('');
-    });
-    evtSource.onerror = () => {
-      evtSource.close();
-      setRunningCmd('');
-    };
+  }
+
+  function handleRunBuildCommand(commandKey: string) {
+    if (runningCmd || pipelineRunning) return;
+    void runSingleBuildCommandAsync(commandKey);
+  }
+
+  async function handleRunAllBuildSteps() {
+    if (runningCmd || pipelineRunning) return;
+    pipelineCancelRef.current = false;
+    setPipelineRunning(true);
+    setConsoleLog((prev) => `${prev}\n=== Start Volledige Build Pipeline (${BUILD_BUTTONS.length} stappen) ===\n`);
+
+    for (let i = 0; i < BUILD_BUTTONS.length; i++) {
+      if (pipelineCancelRef.current) break;
+      const step = BUILD_BUTTONS[i];
+      setConsoleLog((prev) => `${prev}\n[Stap ${i + 1}/${BUILD_BUTTONS.length}] ${step.key}\n`);
+      await runSingleBuildCommandAsync(step.key);
+    }
+
+    setPipelineRunning(false);
+    setConsoleLog((prev) =>
+      pipelineCancelRef.current
+        ? `${prev}\n=== Build Pipeline gestopt door gebruiker ===\n`
+        : `${prev}\n=== Volledige Build Pipeline afgerond (${BUILD_BUTTONS.length}/${BUILD_BUTTONS.length} stappen) ===\n`
+    );
+  }
+
+  function handleStopBuildPipeline() {
+    pipelineCancelRef.current = true;
+    activeEventSourceRef.current?.close();
+    activeEventSourceRef.current = null;
+    setRunningCmd('');
+    setPipelineRunning(false);
   }
 
   const availableShortlinks = getActiveShortlinksForPlatform(config, activeViewport.platformKey);
   const circuitEvaluation = checkCircuitSolved(circuitTiles);
+  const loadedCustomCount = useMemo(() => {
+    void loadedAssetsVersion;
+    return (
+      Object.keys(loadedSheetsRef.current).length +
+      Object.keys(loadedImagesRef.current).length
+    );
+  }, [loadedAssetsVersion]);
+  const menuBarIconSrc =
+    manifest?.images.find((i) => i.name === 'app_icon_squircle')?.inlineDataUrl ||
+    manifest?.images.find((i) => i.name === 'app_icon_squircle')?.url ||
+    manifest?.images.find((i) => i.name === 'macos_menubar_template')?.inlineDataUrl ||
+    manifest?.images.find((i) => i.name === 'macos_menubar_template')?.url;
+  const pcbBoardBgSrc =
+    manifest?.images.find((i) => i.name === 'circuit_overclock_pcb_board')?.inlineDataUrl ||
+    manifest?.images.find((i) => i.name === 'circuit_overclock_pcb_board')?.url;
   const thermalColor =
     currentTelemetry.thermalState === 'throttled'
       ? 'text-rose-400'
@@ -695,8 +827,20 @@ export const SandboxBuildTab: React.FC<SandboxBuildTabProps> = ({
           {activeViewport.isMacDesktop && (
             <div className="bg-[#080D1A] border-b border-slate-800 px-4 py-1.5 flex items-center justify-between text-[11px] font-mono text-slate-300">
               <div className="flex items-center gap-3">
-                <span className="font-semibold text-white"> HashDesk</span>
+                <span className="font-semibold text-white inline-flex items-center gap-1.5">
+                  {menuBarIconSrc ? (
+                    <img
+                      src={menuBarIconSrc}
+                      alt="HashDesk app icoon"
+                      className="w-4 h-4 rounded-sm object-cover"
+                    />
+                  ) : (
+                    <span></span>
+                  )}
+                  <span>HashDesk</span>
+                </span>
                 <span className="text-slate-500">Archief · Beeld · Venster</span>
+                <span className="text-[#06B6D4]">· {loadedCustomCount} custom assets live</span>
               </div>
               <div className="flex items-center gap-3 tabular-nums">
                 <span className="text-[#06B6D4]">{currentTelemetry.effectiveHashrateHS} H/s</span>
@@ -1027,11 +1171,31 @@ export const SandboxBuildTab: React.FC<SandboxBuildTabProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {pipelineRunning ? (
+            <button
+              type="button"
+              onClick={handleStopBuildPipeline}
+              className="px-3.5 py-2 rounded-md border border-rose-500/60 bg-rose-950/50 hover:bg-rose-950 text-rose-200 text-xs font-semibold transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            >
+              <Square className="w-3.5 h-3.5" />
+              <span>Stop Pipeline</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={Boolean(runningCmd)}
+              onClick={handleRunAllBuildSteps}
+              className="px-3.5 py-2 rounded-md bg-[#06B6D4] hover:bg-[#0891B2] disabled:opacity-50 text-[#080D1A] text-xs font-semibold transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            >
+              <Play className="w-3.5 h-3.5" />
+              <span>Run Alle Build Stappen</span>
+            </button>
+          )}
           {BUILD_BUTTONS.map((btn) => (
             <button
               key={btn.key}
               type="button"
-              disabled={Boolean(runningCmd)}
+              disabled={Boolean(runningCmd) || pipelineRunning}
               onClick={() => handleRunBuildCommand(btn.key)}
               className={`px-3 py-2 rounded-md border text-xs font-mono transition-colors whitespace-nowrap shrink-0 ${
                 runningCmd === btn.key
@@ -1130,7 +1294,16 @@ export const SandboxBuildTab: React.FC<SandboxBuildTabProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-3 gap-2 bg-[#080D1A] p-3 rounded-lg border border-slate-800">
+            <div
+              className="grid grid-cols-3 gap-2 bg-[#080D1A] p-3 rounded-lg border border-slate-800 bg-cover bg-center"
+              style={
+                pcbBoardBgSrc
+                  ? {
+                      backgroundImage: `linear-gradient(rgba(8,13,26,0.72), rgba(8,13,26,0.72)), url(${pcbBoardBgSrc})`,
+                    }
+                  : undefined
+              }
+            >
               {circuitTiles.map((tile, idx) => {
                 const isLit = circuitEvaluation.energized[idx];
                 return (

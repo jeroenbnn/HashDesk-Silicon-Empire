@@ -1,6 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { DEFAULT_GAME_CONFIG, type GameConfig } from './lib/gameBible';
-import { AssetStudioTab, type ManifestAssetData } from './components/AssetStudioTab';
+import {
+  loadAllAssetsFromVault,
+  mergeManifestWithVault,
+  saveAssetToVault,
+  type MergedAssetManifest,
+  type VaultAssetRecord,
+} from './lib/assetVault';
+import { AssetStudioTab } from './components/AssetStudioTab';
 import { EconomyTab } from './components/EconomyTab';
 import { CodeBuilderTab } from './components/CodeBuilderTab';
 import { SandboxBuildTab } from './components/SandboxBuildTab';
@@ -12,28 +19,47 @@ type StudioTab = 'assets' | 'economy' | 'code' | 'sandbox';
 export default function App() {
   const [activeTab, setActiveTab] = useState<StudioTab>('assets');
   const [config, setConfig] = useState<GameConfig>(DEFAULT_GAME_CONFIG);
-  const [manifest, setManifest] = useState<ManifestAssetData | null>(null);
+  const [serverManifest, setServerManifest] = useState<MergedAssetManifest | null>(null);
+  const [vaultRecords, setVaultRecords] = useState<VaultAssetRecord[]>([]);
   const [exportOpen, setExportOpen] = useState<boolean>(false);
   const [serverRuntime, setServerRuntime] = useState<'vercel' | 'node'>('node');
-  const [clientAssetsMap, setClientAssetsMap] = useState<Record<string, ClientAssetSnapshot>>({});
 
   useEffect(() => {
     Promise.all([
-      fetch('/api/config').then((r) => (r.ok ? r.json() : null)),
-      fetch('/api/assets/manifest').then((r) => (r.ok ? r.json() : null)),
-      fetch('/api/studio/context').then((r) => (r.ok ? r.json() : null)),
-    ])
-      .then(([cfg, man, ctx]) => {
-        if (cfg && cfg.global) setConfig(cfg);
-        if (man) setManifest(man);
-        if (ctx?.runtime === 'vercel' || ctx?.runtime === 'node') {
-          setServerRuntime(ctx.runtime);
-        }
-      })
-      .catch(() => {
-        // Fallback to default config in memory
-      });
+      fetch('/api/config').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      fetch('/api/assets/manifest').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      fetch('/api/studio/context').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      loadAllAssetsFromVault().catch(() => [] as VaultAssetRecord[]),
+    ]).then(([cfg, man, ctx, vault]) => {
+      if (cfg && cfg.global) setConfig(cfg);
+      if (man) setServerManifest(man);
+      if (ctx?.runtime === 'vercel' || ctx?.runtime === 'node') {
+        setServerRuntime(ctx.runtime);
+      }
+      if (Array.isArray(vault) && vault.length > 0) {
+        setVaultRecords(vault);
+      }
+    });
   }, []);
+
+  const effectiveManifest = useMemo(
+    () => mergeManifestWithVault(serverManifest, vaultRecords),
+    [serverManifest, vaultRecords]
+  );
+
+  const clientAssetsList = useMemo<ClientAssetSnapshot[]>(
+    () =>
+      vaultRecords.map((rec) => ({
+        name: rec.name,
+        category: rec.category,
+        isAnimated: rec.isAnimated,
+        dataUrl: rec.dataUrl,
+        frameCount: rec.frameCount,
+        fps: rec.fps,
+        cellSize: rec.cellSize,
+      })),
+    [vaultRecords]
+  );
 
   async function handleSaveConfig(nextConfig: GameConfig) {
     const res = await fetch('/api/config', {
@@ -46,14 +72,26 @@ export default function App() {
     setConfig(data);
   }
 
-  function handleAssetCached(asset: ClientAssetSnapshot) {
-    setClientAssetsMap((prev) => ({
-      ...prev,
-      [`${asset.isAnimated ? 'anim' : 'img'}:${asset.category}/${asset.name}`]: asset,
-    }));
+  async function handleAssetCached(asset: ClientAssetSnapshot) {
+    const saved = await saveAssetToVault({
+      name: asset.name,
+      category: asset.category,
+      isAnimated: asset.isAnimated,
+      dataUrl: asset.dataUrl,
+      frameCount: asset.frameCount || 1,
+      fps: asset.fps || 10,
+      cellSize: asset.cellSize || 256,
+    });
+    setVaultRecords((prev) => {
+      const idx = prev.findIndex((r) => r.key === saved.key);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = saved;
+        return next;
+      }
+      return [...prev, saved];
+    });
   }
-
-  const clientAssetsList = Object.values(clientAssetsMap);
 
   return (
     <div className="min-h-screen bg-[#0B1120] text-slate-100 flex flex-col">
@@ -120,8 +158,8 @@ export default function App() {
       <main className="flex-1 max-w-[1440px] w-full mx-auto px-5 py-6">
         {activeTab === 'assets' && (
           <AssetStudioTab
-            manifest={manifest}
-            onManifestUpdated={setManifest}
+            manifest={effectiveManifest}
+            onManifestUpdated={setServerManifest}
             onAssetCached={handleAssetCached}
           />
         )}
@@ -136,7 +174,7 @@ export default function App() {
         {activeTab === 'sandbox' && (
           <SandboxBuildTab
             config={config}
-            manifest={manifest}
+            manifest={effectiveManifest}
             onOpenMacOsDownload={() => setExportOpen(true)}
           />
         )}
@@ -146,7 +184,7 @@ export default function App() {
         open={exportOpen}
         onClose={() => setExportOpen(false)}
         config={config}
-        manifest={manifest}
+        manifest={effectiveManifest}
         clientAssets={clientAssetsList}
         serverRuntime={serverRuntime}
       />

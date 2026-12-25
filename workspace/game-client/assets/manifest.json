@@ -1,6 +1,14 @@
 {
-  "updatedAt": "2026-12-25T01:06:42.532Z",
-  "images": [],
+  "updatedAt": "2026-12-25T01:24:46.924Z",
+  "images": [
+    {
+      "name": "env_lvl1_attic_hq",
+      "category": "environments",
+      "relativePath": "game-client/assets/images/environments/env_lvl1_attic_hq.png",
+      "url": "/workspace-assets/images/environments/env_lvl1_attic_hq.png",
+      "sizeBytes": 6613
+    }
+  ],
   "animations": [
     {
       "name": "rig_heater_gen_legacy",
@@ -39,7 +47,27 @@
         "rows": 1,
         "fps": 12,
         "loop": true,
-        "updatedAt": "2026-12-24T23:49:34.183Z"
+        "updatedAt": "2026-12-25T01:23:54.791Z"
+      }
+    },
+    {
+      "name": "vfx_ln2_cryo_burst",
+      "category": "vfx",
+      "sheetPath": "game-client/assets/animations/vfx/vfx_ln2_cryo_burst_sheet.png",
+      "sheetUrl": "/workspace-assets/animations/vfx/vfx_ln2_cryo_burst_sheet.png",
+      "atlasPath": "game-client/assets/animations/vfx/vfx_ln2_cryo_burst_atlas.json",
+      "atlas": {
+        "name": "vfx_ln2_cryo_burst",
+        "category": "vfx",
+        "sheetFile": "vfx_ln2_cryo_burst_sheet.png",
+        "frameWidth": 256,
+        "frameHeight": 256,
+        "frameCount": 8,
+        "columns": 8,
+        "rows": 1,
+        "fps": 16,
+        "loop": true,
+        "updatedAt": "2026-12-25T01:23:57.442Z"
       }
     }
   ]

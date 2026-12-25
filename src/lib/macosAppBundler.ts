@@ -524,9 +524,9 @@ export function generateStandaloneMacOsGameHtml(
     const ASSET_MANIFEST = ${embeddedManifest};
 
     const TIERS = [
-      { level: 1, name: 'Level 1: Zolderkamer HQ', maxSlots: 4, ambientHeat: 0.45, upgradeCost: 800, envSlug: 'env_attic_hq' },
-      { level: 4, name: 'Level 4: Ondergrondse Bunker', maxSlots: 8, ambientHeat: 0.15, upgradeCost: 2400, envSlug: 'env_underground_bunker' },
-      { level: 7, name: 'Level 7: Maanbasis Orbital Dome', maxSlots: 12, ambientHeat: 0.0, upgradeCost: 0, envSlug: 'env_moonbase_dome' }
+      { level: 1, name: 'Level 1: Zolderkamer HQ', maxSlots: 4, ambientHeat: 0.45, upgradeCost: 800, envSlug: 'env_lvl1_attic_hq' },
+      { level: 4, name: 'Level 4: Ondergrondse Bunker', maxSlots: 8, ambientHeat: 0.15, upgradeCost: 2400, envSlug: 'env_lvl2_underground_bunker' },
+      { level: 7, name: 'Level 7: Maanbasis Orbital Dome', maxSlots: 12, ambientHeat: 0.0, upgradeCost: 0, envSlug: 'env_lvl3_moonbase_dome' }
     ];
 
     const STORAGE_KEY = 'hashdesk_macos_save_v1';
@@ -589,8 +589,8 @@ export function generateStandaloneMacOsGameHtml(
       for (const id of state.rigs) {
         const m = minersById[id];
         if (!m) continue;
-        rawHash += m.baseHashrateHS;
-        rawHeat += m.heatPerSec;
+        rawHash += m.hashrateHS ?? m.baseHashrateHS ?? 0;
+        rawHeat += m.heatPerSec ?? 0;
       }
       const cool = (GAME_CONFIG.global?.baseCoolingPowerPerSec || 1.2) + state.coolingLevel * 0.75;
       const throttled = state.tempC >= 90;
@@ -604,17 +604,19 @@ export function generateStandaloneMacOsGameHtml(
       const tier = getTier();
       wrap.innerHTML = '';
       for (const m of GAME_CONFIG.miners || []) {
+        const hashVal = m.hashrateHS ?? m.baseHashrateHS ?? 0;
+        const costVal = m.costHC ?? m.costHc ?? 100;
         const row = document.createElement('div');
         row.className = 'miner-row';
         const info = document.createElement('div');
         info.innerHTML = '<div style="font-weight:600">' + m.name.replace(/</g, '&lt;') + '</div>' +
-          '<div class="miner-meta">' + m.baseHashrateHS + ' H/s · +' + m.heatPerSec + '°C/s</div>';
+          '<div class="miner-meta">' + hashVal + ' H/s · +' + m.heatPerSec + '°C/s</div>';
         const btn = document.createElement('button');
-        btn.textContent = m.costHc + ' HC';
-        btn.disabled = state.hc < m.costHc || state.rigs.length >= tier.maxSlots;
+        btn.textContent = costVal + ' HC';
+        btn.disabled = state.hc < costVal || state.rigs.length >= tier.maxSlots;
         btn.onclick = () => {
-          if (state.hc < m.costHc || state.rigs.length >= tier.maxSlots) return;
-          state.hc -= m.costHc;
+          if (state.hc < costVal || state.rigs.length >= tier.maxSlots) return;
+          state.hc -= costVal;
           state.rigs.push(m.id);
           addLog('Geplaatst: ' + m.name + ' op rack-slot #' + state.rigs.length);
           persist();
@@ -873,7 +875,8 @@ export function generateStandaloneMacOsGameHtml(
         const rigId = state.rigs[slot];
         if (rigId) {
           const miner = minersById[rigId];
-          const anim = miner ? loadedAnims[miner.spriteAssetSlug] : null;
+          const slug = miner ? (miner.assetSlug || miner.spriteAssetSlug) : null;
+          const anim = slug ? loadedAnims[slug] : null;
           if (anim && anim.img.complete && anim.img.naturalWidth > 0) {
             const fc = Math.max(1, anim.atlas.frameCount || 4);
             const fps = Math.max(2, anim.atlas.fps || 10);
@@ -892,7 +895,7 @@ export function generateStandaloneMacOsGameHtml(
         droneX += 1.4;
         if (droneX > canvas.width + 60) droneX = -60;
         const dy = 62 + Math.sin(frameTick * 0.08) * 6;
-        const droneAnim = loadedAnims['vfx_sponsor_drone'];
+        const droneAnim = loadedAnims['vfx_sponsor_airdrop_drone'];
         if (droneAnim && droneAnim.img.complete) {
           const fc = Math.max(1, droneAnim.atlas.frameCount || 4);
           const fIdx = Math.floor((frameTick / 6) % fc);

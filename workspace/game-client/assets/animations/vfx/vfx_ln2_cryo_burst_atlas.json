@@ -1,0 +1,13 @@
+{
+  "name": "vfx_ln2_cryo_burst",
+  "category": "vfx",
+  "sheetFile": "vfx_ln2_cryo_burst_sheet.png",
+  "frameWidth": 256,
+  "frameHeight": 256,
+  "frameCount": 8,
+  "columns": 8,
+  "rows": 1,
+  "fps": 16,
+  "loop": true,
+  "updatedAt": "2026-12-25T01:23:57.442Z"
+}

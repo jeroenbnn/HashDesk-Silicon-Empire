@@ -1,14 +1,17 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Code2,
   FileText,
   Folder,
   FolderPlus,
+  Play,
   RefreshCw,
   Save,
   Sparkles,
+  Square,
 } from 'lucide-react';
 
 interface FileTreeNode {
@@ -86,6 +89,14 @@ export const CodeBuilderTab: React.FC = () => {
   const [busyMessage, setBusyMessage] = useState<string>('');
   const [resultMessage, setResultMessage] = useState<string>('');
   const [errorMessage, setErrorMessage] = useState<string>('');
+
+  // 1-Click All 5 Build Phases Sequential Runner state
+  const [allPhasesRunning, setAllPhasesRunning] = useState<boolean>(false);
+  const [phaseCompletedCount, setPhaseCompletedCount] = useState<number>(0);
+  const [phaseStatusMap, setPhaseStatusMap] = useState<
+    Record<string, 'pending' | 'running' | 'done' | 'error'>
+  >({});
+  const allPhasesCancelRef = useRef<boolean>(false);
 
   async function refreshWorkspace() {
     try {
@@ -176,6 +187,111 @@ export const CodeBuilderTab: React.FC = () => {
       setErrorMessage(err?.message || 'Code genereren mislukt.');
     } finally {
       setBusyMessage('');
+    }
+  }
+
+  async function handleRunAllPhases() {
+    if (allPhasesRunning || busyMessage) return;
+    const sequentialPhases = BUILD_PHASES.filter((p) => p.id !== 'custom');
+    allPhasesCancelRef.current = false;
+    setAllPhasesRunning(true);
+    setErrorMessage('');
+    setResultMessage('');
+    setPhaseCompletedCount(0);
+
+    const initStatus: Record<string, 'pending' | 'running' | 'done' | 'error'> = {};
+    for (const p of sequentialPhases) initStatus[p.id] = 'pending';
+    setPhaseStatusMap(initStatus);
+
+    let totalFilesWritten = 0;
+    let completed = 0;
+    let failed = 0;
+
+    // Step 0: Ensure base project scaffold exists before Fase 1
+    try {
+      setBusyMessage('Voorbereiden: Basisproject structuur initialiseren...');
+      await fetch('/api/workspace/scaffold', { method: 'POST' });
+    } catch {
+      // Non-fatal; continue to phases
+    }
+
+    for (const phase of sequentialPhases) {
+      if (allPhasesCancelRef.current) break;
+
+      setSelectedPhaseId(phase.id);
+      setPrompt(phase.prompt);
+      setPhaseStatusMap((prev) => ({ ...prev, [phase.id]: 'running' }));
+      setBusyMessage(
+        `Fase ${completed + 1}/${sequentialPhases.length}: ${phase.title} genereren via ${model}...`
+      );
+
+      let ok = false;
+      let lastErr = '';
+
+      for (let attempt = 1; attempt <= 2 && !ok && !allPhasesCancelRef.current; attempt++) {
+        try {
+          const res = await fetch('/api/gemini/code', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              model,
+              phaseTitle: phase.title,
+              prompt: phase.prompt,
+            }),
+          });
+          const rawText = await res.text();
+          let data: any;
+          try {
+            data = JSON.parse(rawText);
+          } catch {
+            throw new Error(`Ongeldig server-antwoord (HTTP ${res.status}): ${rawText.slice(0, 120)}`);
+          }
+          if (!res.ok) throw new Error(data.error || `${phase.title} mislukt.`);
+
+          totalFilesWritten += Array.isArray(data.writtenFiles) ? data.writtenFiles.length : 0;
+          await refreshWorkspace();
+          if (data.writtenFiles?.[0]) {
+            void openFile(data.writtenFiles[0]);
+          }
+          ok = true;
+        } catch (err: any) {
+          lastErr = err?.message || 'Onbekende fout';
+          if (attempt < 2) {
+            await new Promise((r) => setTimeout(r, 1500));
+          }
+        }
+      }
+
+      if (allPhasesCancelRef.current && !ok) {
+        setPhaseStatusMap((prev) => ({ ...prev, [phase.id]: 'pending' }));
+        break;
+      }
+
+      completed++;
+      setPhaseCompletedCount(completed);
+      if (ok) {
+        setPhaseStatusMap((prev) => ({ ...prev, [phase.id]: 'done' }));
+      } else {
+        failed++;
+        setPhaseStatusMap((prev) => ({ ...prev, [phase.id]: 'error' }));
+        setErrorMessage(`Fout bij ${phase.title}: ${lastErr}`);
+      }
+    }
+
+    setBusyMessage('');
+    setAllPhasesRunning(false);
+    if (allPhasesCancelRef.current) {
+      setResultMessage(
+        `Build fases gestopt na ${completed}/${sequentialPhases.length} fases (${totalFilesWritten} bestanden geschreven).`
+      );
+    } else if (failed === 0) {
+      setResultMessage(
+        `Alle ${sequentialPhases.length} build fases succesvol voltooid! (${totalFilesWritten} bestanden geschreven naar ./workspace/)`
+      );
+    } else {
+      setResultMessage(
+        `Build fases afgerond: ${completed - failed} geslaagd, ${failed} mislukt (${totalFilesWritten} bestanden geschreven).`
+      );
     }
   }
 
@@ -281,36 +397,88 @@ export const CodeBuilderTab: React.FC = () => {
             </div>
           </div>
 
-          <button
-            type="button"
-            disabled={Boolean(busyMessage)}
-            onClick={handleScaffold}
-            className="px-4 py-2 rounded-md border border-[#06B6D4]/60 bg-[#06B6D4]/10 hover:bg-[#06B6D4]/20 text-[#67E8F9] text-xs font-medium transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
-          >
-            <FolderPlus className="w-3.5 h-3.5" />
-            <span>Init Basisproject</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {allPhasesRunning ? (
+              <button
+                type="button"
+                onClick={() => {
+                  allPhasesCancelRef.current = true;
+                }}
+                className="px-4 py-2 rounded-md border border-rose-500/60 bg-rose-950/50 hover:bg-rose-950 text-rose-200 text-xs font-semibold transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <Square className="w-3.5 h-3.5" />
+                <span>Stop Fases</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={Boolean(busyMessage)}
+                onClick={handleRunAllPhases}
+                className="px-4 py-2 rounded-md bg-[#F7931A] hover:bg-[#EA850C] disabled:opacity-50 text-[#0B1120] text-xs font-semibold transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <Play className="w-3.5 h-3.5" />
+                <span>Alle 5 Fases Achter Elkaar Runnen</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              disabled={Boolean(busyMessage) || allPhasesRunning}
+              onClick={handleScaffold}
+              className="px-4 py-2 rounded-md border border-[#06B6D4]/60 bg-[#06B6D4]/10 hover:bg-[#06B6D4]/20 disabled:opacity-50 text-[#67E8F9] text-xs font-medium transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            >
+              <FolderPlus className="w-3.5 h-3.5" />
+              <span>Init Basisproject</span>
+            </button>
+          </div>
         </div>
+
+        {(allPhasesRunning || phaseCompletedCount > 0) && (
+          <div className="space-y-1.5 pt-2 border-t border-slate-800">
+            <div className="flex items-center justify-between text-xs font-mono tabular-nums">
+              <span className="text-slate-300">
+                {allPhasesRunning
+                  ? `Sequentiële Build Pipeline: Fase ${Math.min(phaseCompletedCount + 1, 5)} / 5 bezig...`
+                  : `Pipeline voortgang: ${phaseCompletedCount} / 5 fases verwerkt`}
+              </span>
+              <span className="text-[#06B6D4]">{Math.round((phaseCompletedCount / 5) * 100)}%</span>
+            </div>
+            <div className="w-full h-1.5 bg-[#080D1A] rounded-full overflow-hidden border border-slate-800">
+              <div
+                className="h-full bg-[#06B6D4] transition-all duration-300"
+                style={{ width: `${Math.round((phaseCompletedCount / 5) * 100)}%` }}
+              />
+            </div>
+          </div>
+        )}
 
         {/* Phase Selector Buttons */}
         <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-800">
           {BUILD_PHASES.map((phase) => {
             const active = selectedPhaseId === phase.id;
+            const st = phaseStatusMap[phase.id];
             return (
               <button
                 key={phase.id}
                 type="button"
+                disabled={allPhasesRunning}
                 onClick={() => {
                   setSelectedPhaseId(phase.id);
                   if (phase.prompt) setPrompt(phase.prompt);
                 }}
-                className={`px-3 py-1.5 rounded-md text-xs transition-colors border whitespace-nowrap shrink-0 ${
+                className={`px-3 py-1.5 rounded-md text-xs transition-colors border whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
                   active
                     ? 'bg-[#162033] border-[#F7931A]/70 text-white font-medium'
+                    : st === 'done'
+                    ? 'bg-emerald-950/30 border-emerald-700/50 text-emerald-300'
+                    : st === 'error'
+                    ? 'bg-rose-950/30 border-rose-700/50 text-rose-300'
                     : 'bg-[#0B1120] border-slate-800 text-slate-400 hover:text-slate-200'
                 }`}
               >
-                {phase.title}
+                {st === 'running' && <RefreshCw className="w-3 h-3 text-[#F7931A] animate-spin" />}
+                {st === 'done' && <CheckCircle2 className="w-3 h-3 text-emerald-400" />}
+                <span>{phase.title}</span>
               </button>
             );
           })}
