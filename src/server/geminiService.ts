@@ -1,5 +1,9 @@
 import { GoogleGenAI } from '@google/genai';
 import {
+  parseCodeBuilderJson,
+  type GeneratedCodeFile,
+} from '../lib/buildPhases.js';
+import {
   listAllWorkspaceFiles,
   readGameBible,
   readGameConfig,
@@ -254,92 +258,203 @@ function extractImageFromInteraction(interaction: any): { base64: string; mimeTy
   throw new Error('Geen afbeelding ontvangen van Gemini API.');
 }
 
-export async function generateWorkspaceCode(params: {
-  model: string;
-  phaseTitle: string;
-  prompt: string;
-}): Promise<{
-  summary: string;
-  writtenFiles: string[];
-  modelUsed: string;
-}> {
-  const { ai } = createClients();
-  const modelId = normalizeCodeModel(params.model);
-
+function buildCompactSystemContext(): string {
   const gameBible = readGameBible();
   const gameConfig = readGameConfig();
   const manifest = rebuildAssetManifest();
   const existingFiles = listAllWorkspaceFiles();
 
-  const systemInstruction = `Je bent een Senior Principal Software Architect en Game Tools Engineer voor het cross-platform project "HashDesk: Silicon Empire".
-Volg ALTIJD strikt de onderstaande GAME BIBLE, de centrale game_config.json, en het asset manifest.
-Geef volledige, productierijpe broncode zonder TODO-placeholders of afkortingen.
-Alle bestandspaden moeten relatief zijn binnen workspace/ (bijv. "backend/prisma/schema.prisma", "game-client/lib/game/hashdesk_game.dart").
+  const compactMiners = (gameConfig.miners || []).map((m) => ({
+    id: m.id,
+    name: m.name,
+    tier: m.tier,
+    hashrateHS: m.hashrateHS,
+    costHC: m.costHC,
+    heatPerSec: m.heatPerSec,
+    assetSlug: m.assetSlug,
+  }));
 
-=== WORKSPACE GAME BIBLE (shared/GAME_BIBLE.md) ===
+  const compactShortlinks = (gameConfig.shortlinks || []).map((s) => ({
+    id: s.id,
+    name: s.name,
+    rewardSats: s.rewardSats,
+    rewardHC: s.rewardHC,
+    minCompletionSeconds: s.minCompletionSeconds,
+    platforms: s.platforms,
+  }));
+
+  const compactAssets = {
+    images: manifest.images.map((i) => `${i.category}/${i.name}`),
+    animations: manifest.animations.map((a) => ({
+      name: a.name,
+      category: a.category,
+      frames: a.atlas.frameCount,
+      fps: a.atlas.fps,
+    })),
+  };
+
+  return `Je bent een Senior Principal Software Architect voor "HashDesk: Silicon Empire".
+Volg strikt de GAME BIBLE, game_config.json en het asset manifest.
+Schrijf directe, beknopte, productierijpe broncode (geen lange commentaarblokken, geen TODO-placeholders).
+Alle bestandspaden zijn relatief binnen workspace/ (bijv. "backend/prisma/schema.prisma").
+
+=== GAME BIBLE ===
 ${gameBible}
 
-=== WORKSPACE ECONOMY CONFIG (shared/game_config.json) ===
-${JSON.stringify(gameConfig, null, 2)}
+=== CONFIG SUMMARY ===
+${JSON.stringify({ global: gameConfig.global, treasury: gameConfig.treasury, miners: compactMiners, shortlinks: compactShortlinks })}
 
-=== ASSET MANIFEST (images & animations/*_atlas.json) ===
-${JSON.stringify(manifest, null, 2)}
+=== ASSETS ===
+${JSON.stringify(compactAssets)}
 
-=== BESTAANDE WORKSPACE BESTANDEN ===
-${existingFiles.join('\n') || '(leeg)'}`;
+=== EXISTING FILES ===
+${existingFiles.slice(0, 60).join(', ') || '(leeg)'}`;
+}
 
-  const interaction = await (ai.interactions.create as (req: unknown) => Promise<any>)({
-    model: modelId,
-    system_instruction: systemInstruction,
-    input: `Bouwfase: ${params.phaseTitle}\n\nOpdracht:\n${params.prompt}\n\nLever de bestanden terug als JSON met { "summary": string, "files": [{ "path": string, "content": string }] }.`,
-    response_format: {
-      type: 'text',
-      mime_type: 'application/json',
-      schema: {
+const CODE_RESPONSE_SCHEMA = {
+  type: 'object',
+  properties: {
+    summary: { type: 'string', description: 'Korte samenvatting van de gegenereerde code.' },
+    files: {
+      type: 'array',
+      items: {
         type: 'object',
         properties: {
-          summary: { type: 'string', description: 'Korte samenvatting van de gegenereerde code.' },
-          files: {
-            type: 'array',
-            items: {
-              type: 'object',
-              properties: {
-                path: { type: 'string', description: 'Relatief pad in workspace/' },
-                content: { type: 'string', description: 'Volledige broncode van het bestand' },
-              },
-              required: ['path', 'content'],
-            },
-          },
+          path: { type: 'string', description: 'Relatief pad in workspace/' },
+          content: { type: 'string', description: 'Volledige broncode van het bestand' },
         },
-        required: ['summary', 'files'],
+        required: ['path', 'content'],
       },
     },
-    store: false,
-  });
+  },
+  required: ['summary', 'files'],
+};
 
-  const rawText = interaction?.output_text?.trim();
-  if (!rawText) {
-    throw new Error('Lege respons ontvangen van Gemini Code Builder.');
-  }
+function getFastThinkingLevel(modelId: string): 'minimal' | 'low' {
+  // Per Gemini API guide: "minimal" is supported on gemini-helium; "low" on gemini-4-*
+  return modelId === 'gemini-helium' ? 'minimal' : 'low';
+}
 
-  let parsed: { summary?: string; files?: Array<{ path: string; content: string }> };
+export interface CodeGenerationResult {
+  summary: string;
+  writtenFiles: string[];
+  files: GeneratedCodeFile[];
+  modelUsed: string;
+}
+
+export async function streamWorkspaceCode(params: {
+  model: string;
+  phaseTitle: string;
+  prompt: string;
+  onProgress?: (charsReceived: number) => void;
+}): Promise<CodeGenerationResult> {
+  const { ai } = createClients();
+  const modelId = normalizeCodeModel(params.model);
+  const systemInstruction = buildCompactSystemContext();
+  const userInput = `Bouwfase: ${params.phaseTitle}\n\nOpdracht:\n${params.prompt}\n\nLever UITSLUITEND geldig JSON terug met { "summary": string, "files": [{ "path": string, "content": string }] }. Schrijf elk bestand volledig en werkend maar beknopt (max ~120 regels per bestand, geen overbodige boilerplate) zodat de stream snel afrondt.`;
+
+  let rawText = '';
+  let modelUsed = modelId;
+
   try {
-    parsed = JSON.parse(rawText);
-  } catch {
-    throw new Error('Ongeldige JSON ontvangen van Gemini Code Builder.');
-  }
+    const stream = await (ai.interactions.create as (req: unknown) => Promise<AsyncIterable<any>>)({
+      model: modelId,
+      system_instruction: systemInstruction,
+      input: userInput,
+      generation_config: {
+        thinking_level: getFastThinkingLevel(modelId),
+      },
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: CODE_RESPONSE_SCHEMA,
+      },
+      stream: true,
+      store: false,
+    });
 
-  const writtenFiles: string[] = [];
-  for (const file of parsed.files ?? []) {
-    if (file?.path && typeof file.content === 'string') {
-      writeWorkspaceFile(file.path, file.content);
-      writtenFiles.push(file.path);
+    for await (const event of stream) {
+      if (event?.event_type === 'step.delta' && event?.delta?.type === 'text' && event.delta.text) {
+        rawText += event.delta.text;
+        params.onProgress?.(rawText.length);
+      } else if (event?.event_type === 'interaction.completed' && !rawText && event?.interaction?.output_text) {
+        rawText = String(event.interaction.output_text);
+        params.onProgress?.(rawText.length);
+      }
+    }
+  } catch (primaryErr: any) {
+    const msg = String(primaryErr?.message || '');
+    const status = Number(primaryErr?.status || primaryErr?.statusCode || 0);
+    const shouldFallback =
+      status === 404 ||
+      status === 400 ||
+      /not found|not supported|unknown model|interactions|thinking_level/i.test(msg);
+
+    if (!shouldFallback) {
+      throw primaryErr;
+    }
+
+    // Fallback for external Vercel API keys that use standard Gemini 2.5 Flash generateContentStream
+    const fallbackModels = ['gemini-2.5-flash', 'gemini-3-flash-preview'];
+    let lastFallbackErr: unknown = primaryErr;
+    let succeeded = false;
+
+    for (const fbModel of fallbackModels) {
+      try {
+        rawText = '';
+        const streamRes = await ai.models.generateContentStream({
+          model: fbModel,
+          contents: userInput,
+          config: {
+            systemInstruction,
+            responseMimeType: 'application/json',
+            thinkingConfig: { thinkingBudget: 0 },
+          },
+        });
+        for await (const chunk of streamRes) {
+          const textPart = chunk?.text ?? '';
+          if (textPart) {
+            rawText += textPart;
+            params.onProgress?.(rawText.length);
+          }
+        }
+        if (rawText.trim()) {
+          modelUsed = fbModel;
+          succeeded = true;
+          break;
+        }
+      } catch (fbErr) {
+        lastFallbackErr = fbErr;
+      }
+    }
+
+    if (!succeeded) {
+      throw lastFallbackErr instanceof Error
+        ? lastFallbackErr
+        : new Error('Code genereren via Gemini is mislukt.');
     }
   }
 
+  const parsed = parseCodeBuilderJson(rawText);
+  const writtenFiles: string[] = [];
+  for (const file of parsed.files) {
+    writeWorkspaceFile(file.path, file.content);
+    writtenFiles.push(file.path);
+  }
+
   return {
-    summary: parsed.summary || `${writtenFiles.length} bestanden gegenereerd en opgeslagen in workspace/.`,
+    summary:
+      parsed.summary || `${writtenFiles.length} bestanden gegenereerd en opgeslagen in workspace/.`,
     writtenFiles,
-    modelUsed: modelId,
+    files: parsed.files,
+    modelUsed,
   };
+}
+
+export async function generateWorkspaceCode(params: {
+  model: string;
+  phaseTitle: string;
+  prompt: string;
+}): Promise<CodeGenerationResult> {
+  return streamWorkspaceCode(params);
 }

@@ -14,13 +14,14 @@ import {
   Square,
 } from 'lucide-react';
 
-interface FileTreeNode {
-  name: string;
-  path: string;
-  type: 'file' | 'dir';
-  size?: number;
-  children?: FileTreeNode[];
-}
+import {
+  BUILD_PHASES,
+  mergeWorkspaceTreeWithCachedFiles,
+  type GeneratedCodeFile,
+  type WorkspaceTreeNode as FileTreeNode,
+} from '../lib/buildPhases';
+
+const CODE_VAULT_STORAGE_KEY = 'hashdesk_code_vault_v1';
 
 interface StudioContextSummary {
   bibleLength: number;
@@ -31,49 +32,141 @@ interface StudioContextSummary {
   workspaceFilesCount: number;
 }
 
-const BUILD_PHASES = [
-  {
-    id: 'phase1',
-    title: 'Fase 1: Prisma Schema & NestJS Core',
-    prompt:
-      'Genereer het volledige Prisma schema (backend/prisma/schema.prisma) met alle tabellen uit Sectie F van de Game Bible (User, UserDevice, MinerCatalog, UserRig, DatacenterState, ShortlinkProvider, ShortlinkSession, AdRewardLog, SponsorBanner, PayoutRequest, LeaderboardSeason, AuditLog, RemoteConfig) plus de NestJS Auth, GameState, Thermal Cooling, Block Cracking en Offline Idle Sync modules (backend/src/...). 100% server-authoritative.',
-  },
-  {
-    id: 'phase2',
-    title: 'Fase 2: Shortlink Anti-Cheat + Lightning Payout Service',
-    prompt:
-      'Bouw de volledige NestJS Shortlink Anti-Cheat Service (Redis UUID session_token TTL 30m, IP/UA validatie, minCompletionSeconds anti-bypass, Platform Switch filtering, WebSocket balance_updated push) en de Non-Custodial Lightning Payout Service (ZBD / Blink / LNbits adapter met auto-approve drempel, hot-wallet daglimiet en circuit-breaker) in backend/src/monetization/ en backend/src/payouts/.',
-  },
-  {
-    id: 'phase3',
-    title: 'Fase 3: Next.js Online Admin Paneel & Publiek Web Portal',
-    prompt:
-      'Bouw de Next.js applicatie in admin-web/ met (1) het beveiligde Admin Dashboard (2FA + RBAC, KPIs, RemoteConfig editor, Shortlinks CRUD + Platform Switches, Sponsor Banners CRUD, Payout Approval Queue, Fraud/Ban tools) en (2) het Publieke Web Shortlink Portal gekoppeld aan hetzelfde cloud-account voor Store-veilige Encrypted Data Routing.',
-  },
-  {
-    id: 'phase4',
-    title: 'Fase 4: Flutter + Flame Game Core & Mini-Games',
-    prompt:
-      'Bouw de Flutter + Flame game engine in game-client/lib/ met SpriteAnimationComponent loader die automatisch alle *_sheet.png en *_atlas.json bestanden uit assets/manifest.json inlaadt op de juiste FPS, plus het Datacenter hoofdscherm (Attic/Bunker/Moonbase), Thermisch systeem met Smoke/LN2 VFX, Mini-Game 1 (Hash Breaker) en Mini-Game 2 (Circuit Overclock 3x3 PCB puzzel).',
-  },
-  {
-    id: 'phase5',
-    title: 'Fase 5: macOS Menu Bar, Mini-Rack Widget, iPad Split-View & Mobile Ads',
-    prompt:
-      'Bouw de platformspecifieke lagen in game-client/lib/platform/: (1) macOS Universal Binary Menu Bar Ticker via tray_manager + zwevende Picture-in-Picture Mini-Rack Desktop Widget via window_manager + trackpad haptics, (2) iPadOS Landscape Split-View Command Center, en (3) iOS/Android Rewarded Video Ad abstractielaag (AdMob/AppLovin) met Store-veilige Platform Switch.',
-  },
-  {
-    id: 'custom',
-    title: 'Vrije Opdracht',
-    prompt: '',
-  },
-];
+interface StreamCodeResult {
+  summary: string;
+  writtenFiles: string[];
+  files: GeneratedCodeFile[];
+  modelUsed: string;
+}
+
+function loadCachedCodeFiles(): Record<string, string> {
+  try {
+    const raw = window.localStorage.getItem(CODE_VAULT_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveCachedCodeFiles(filesMap: Record<string, string>): void {
+  try {
+    window.localStorage.setItem(CODE_VAULT_STORAGE_KEY, JSON.stringify(filesMap));
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
+async function runStreamingCodeStep(params: {
+  model: string;
+  phaseTitle: string;
+  prompt: string;
+  onProgress?: (chars: number) => void;
+  signal?: AbortSignal;
+}): Promise<StreamCodeResult> {
+  const res = await fetch('/api/gemini/code-stream', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model: params.model,
+      phaseTitle: params.phaseTitle,
+      prompt: params.prompt,
+    }),
+    signal: params.signal,
+  });
+
+  const contentType = res.headers.get('content-type') || '';
+  if (!res.ok) {
+    const rawText = await res.text();
+    try {
+      const parsed = JSON.parse(rawText);
+      throw new Error(parsed.error || `Serverfout (HTTP ${res.status})`);
+    } catch {
+      throw new Error(`Ongeldig server-antwoord (HTTP ${res.status}): ${rawText.slice(0, 140)}`);
+    }
+  }
+
+  // Handle direct JSON fallback if any proxy stripped SSE content-type
+  if (contentType.includes('application/json')) {
+    const data = await res.json();
+    if (data.error) throw new Error(data.error);
+    return data as StreamCodeResult;
+  }
+
+  if (!res.body) {
+    throw new Error('Streaming respons wordt niet ondersteund door deze browser.');
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let finalResult: StreamCodeResult | null = null;
+  let streamError = '';
+
+  const processBlock = (block: string) => {
+    let eventName = 'message';
+    const dataLines: string[] = [];
+    for (const line of block.split(/\r?\n/)) {
+      if (!line || line.startsWith(':')) continue;
+      if (line.startsWith('event:')) {
+        eventName = line.slice(6).trim();
+      } else if (line.startsWith('data:')) {
+        dataLines.push(line.slice(5).trim());
+      }
+    }
+    if (dataLines.length === 0) return;
+    const payloadStr = dataLines.join('\n');
+    let payload: any;
+    try {
+      payload = JSON.parse(payloadStr);
+    } catch {
+      return;
+    }
+
+    if (eventName === 'progress' && typeof payload.chars === 'number') {
+      params.onProgress?.(payload.chars);
+    } else if (eventName === 'result') {
+      finalResult = payload as StreamCodeResult;
+    } else if (eventName === 'error') {
+      streamError = payload.error || 'Code genereren mislukt.';
+    }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    let sepIndex: number;
+    while ((sepIndex = buffer.indexOf('\n\n')) !== -1) {
+      const block = buffer.slice(0, sepIndex);
+      buffer = buffer.slice(sepIndex + 2);
+      processBlock(block);
+    }
+  }
+
+  if (buffer.trim()) {
+    processBlock(buffer);
+  }
+
+  if (streamError) {
+    throw new Error(streamError);
+  }
+  if (!finalResult) {
+    throw new Error('Stream afgesloten zonder eindresultaat (mogelijk Vercel time-out). Probeer opnieuw.');
+  }
+  return finalResult;
+}
 
 export const CodeBuilderTab: React.FC = () => {
-  const [tree, setTree] = useState<FileTreeNode[]>([]);
+  const [serverTree, setServerTree] = useState<FileTreeNode[]>([]);
+  const [cachedFiles, setCachedFiles] = useState<Record<string, string>>(() =>
+    loadCachedCodeFiles()
+  );
   const [contextInfo, setContextInfo] = useState<StudioContextSummary | null>(null);
   const [selectedPhaseId, setSelectedPhaseId] = useState<string>('phase1');
-  const [model, setModel] = useState<string>('gemini-3.8-flash');
+  const [model, setModel] = useState<string>('gemini-helium');
   const [prompt, setPrompt] = useState<string>(BUILD_PHASES[0].prompt);
 
   const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({
@@ -97,6 +190,23 @@ export const CodeBuilderTab: React.FC = () => {
     Record<string, 'pending' | 'running' | 'done' | 'error'>
   >({});
   const allPhasesCancelRef = useRef<boolean>(false);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  const tree = mergeWorkspaceTreeWithCachedFiles(serverTree, cachedFiles);
+
+  function cacheGeneratedFiles(files: GeneratedCodeFile[]) {
+    if (!files || files.length === 0) return;
+    setCachedFiles((prev) => {
+      const next = { ...prev };
+      for (const f of files) {
+        if (f.path && typeof f.content === 'string') {
+          next[f.path] = f.content;
+        }
+      }
+      saveCachedCodeFiles(next);
+      return next;
+    });
+  }
 
   async function refreshWorkspace() {
     try {
@@ -106,7 +216,7 @@ export const CodeBuilderTab: React.FC = () => {
       ]);
       if (treeRes.ok) {
         const d = await treeRes.json();
-        setTree(d.tree || []);
+        setServerTree(d.tree || []);
       }
       if (ctxRes.ok) {
         setContextInfo(await ctxRes.json());
@@ -116,8 +226,14 @@ export const CodeBuilderTab: React.FC = () => {
     }
   }
 
-  async function openFile(relPath: string) {
+  async function openFile(relPath: string, fallbackContent?: string) {
     setErrorMessage('');
+    if (typeof fallbackContent === 'string') {
+      setActiveFilePath(relPath);
+      setEditorContent(fallbackContent);
+      setEditorDirty(false);
+      return;
+    }
     try {
       const res = await fetch(`/api/workspace/file?path=${encodeURIComponent(relPath)}`);
       const data = await res.json();
@@ -126,6 +242,13 @@ export const CodeBuilderTab: React.FC = () => {
       setEditorContent(data.content);
       setEditorDirty(false);
     } catch (err: any) {
+      // Fallback to browser-cached code file if Vercel routed to a cold container
+      if (typeof cachedFiles[relPath] === 'string') {
+        setActiveFilePath(relPath);
+        setEditorContent(cachedFiles[relPath]);
+        setEditorDirty(false);
+        return;
+      }
       setErrorMessage(err?.message || 'Fout bij openen bestand.');
     }
   }
@@ -143,7 +266,7 @@ export const CodeBuilderTab: React.FC = () => {
       const res = await fetch('/api/workspace/scaffold', { method: 'POST' });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Scaffold mislukt.');
-      setTree(data.tree || []);
+      setServerTree(data.tree || []);
       await refreshWorkspace();
       setResultMessage(
         `Init Basisproject voltooid (${(data.written || []).length} bestanden): ${(data.written || []).join(', ')}`
@@ -155,34 +278,118 @@ export const CodeBuilderTab: React.FC = () => {
     }
   }
 
+  /**
+   * Executes one phase using its atomic Vercel-safe sub-steps via SSE streaming.
+   */
+  async function executePhaseSubSteps(params: {
+    phaseTitle: string;
+    subSteps: Array<{ label: string; prompt: string }>;
+    prefixLabel?: string;
+  }): Promise<{ writtenFiles: string[]; files: GeneratedCodeFile[]; lastSummary: string }> {
+    const allWritten: string[] = [];
+    const allFiles: GeneratedCodeFile[] = [];
+    let lastSummary = '';
+
+    for (let i = 0; i < params.subSteps.length; i++) {
+      if (allPhasesCancelRef.current) break;
+      const step = params.subSteps[i];
+      const stepPrefix = params.prefixLabel
+        ? `${params.prefixLabel} · Deel ${i + 1}/${params.subSteps.length} (${step.label})`
+        : `${params.phaseTitle} · Deel ${i + 1}/${params.subSteps.length} (${step.label})`;
+
+      setBusyMessage(`${stepPrefix}: stream starten via ${model}...`);
+
+      let stepOk = false;
+      let lastStepErr = '';
+
+      for (let attempt = 1; attempt <= 2 && !stepOk && !allPhasesCancelRef.current; attempt++) {
+        const controller = new AbortController();
+        abortControllerRef.current = controller;
+        try {
+          const res = await runStreamingCodeStep({
+            model,
+            phaseTitle: `${params.phaseTitle} — ${step.label}`,
+            prompt: step.prompt,
+            signal: controller.signal,
+            onProgress: (chars) => {
+              const kb = (chars / 1024).toFixed(1);
+              setBusyMessage(`${stepPrefix}: streaming (${kb} KB ontvangen)...`);
+            },
+          });
+
+          if (Array.isArray(res.files) && res.files.length > 0) {
+            cacheGeneratedFiles(res.files);
+            allFiles.push(...res.files);
+          }
+          if (Array.isArray(res.writtenFiles)) {
+            allWritten.push(...res.writtenFiles);
+          }
+          lastSummary = res.summary || lastSummary;
+
+          // Open first generated file immediately in editor so user sees progress live
+          if (res.files?.[0]) {
+            void openFile(res.files[0].path, res.files[0].content);
+          }
+          stepOk = true;
+        } catch (err: any) {
+          if (controller.signal.aborted || allPhasesCancelRef.current) {
+            break;
+          }
+          lastStepErr = err?.message || 'Onbekende fout';
+          const isQuotaOrAuthError =
+            /\b(401|403|429)\b|spending cap|quota|RESOURCE_EXHAUSTED|PERMISSION_DENIED|API_KEY_INVALID/i.test(
+              lastStepErr
+            );
+          if (isQuotaOrAuthError) {
+            break;
+          }
+          if (attempt < 2) {
+            setBusyMessage(`${stepPrefix}: opnieuw proberen (poging 2/2)...`);
+            await new Promise((r) => setTimeout(r, 1200));
+          }
+        } finally {
+          abortControllerRef.current = null;
+        }
+      }
+
+      if (!stepOk && !allPhasesCancelRef.current) {
+        throw new Error(`${step.label}: ${lastStepErr}`);
+      }
+    }
+
+    await refreshWorkspace();
+    return { writtenFiles: allWritten, files: allFiles, lastSummary };
+  }
+
   async function handleGenerateCode() {
     if (!prompt.trim()) {
       setErrorMessage('Vul eerst een opdracht in voor de AI Code Builder.');
       return;
     }
     const phase = BUILD_PHASES.find((p) => p.id === selectedPhaseId);
+    allPhasesCancelRef.current = false;
     setErrorMessage('');
     setResultMessage('');
-    setBusyMessage(`Code genereren via ${model} met automatische GAME_BIBLE + Manifest context-injectie...`);
+
     try {
-      const res = await fetch('/api/gemini/code', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model,
-          phaseTitle: phase?.title || 'Vrije Opdracht',
-          prompt,
-        }),
+      const useBuiltInSubSteps =
+        phase && phase.subSteps.length > 0 && prompt.trim() === phase.prompt.trim();
+
+      const stepsToRun = useBuiltInSubSteps
+        ? phase.subSteps.map((s) => ({ label: s.label, prompt: s.prompt }))
+        : [{ label: phase?.title || 'Vrije Opdracht', prompt }];
+
+      const result = await executePhaseSubSteps({
+        phaseTitle: phase?.title || 'Vrije Opdracht',
+        subSteps: stepsToRun,
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Code genereren mislukt.');
-      await refreshWorkspace();
-      setResultMessage(
-        `${data.summary} (${data.writtenFiles.length} bestanden geschreven naar workspace/)`
-      );
-      if (data.writtenFiles?.[0]) {
-        openFile(data.writtenFiles[0]);
+
+      if (phase && phase.id !== 'custom') {
+        setPhaseStatusMap((prev) => ({ ...prev, [phase.id]: 'done' }));
       }
+      setResultMessage(
+        `${result.lastSummary || phase?.title || 'Code generatie'} (${result.writtenFiles.length} bestanden geschreven naar workspace/)`
+      );
     } catch (err: any) {
       setErrorMessage(err?.message || 'Code genereren mislukt.');
     } finally {
@@ -221,45 +428,20 @@ export const CodeBuilderTab: React.FC = () => {
       setSelectedPhaseId(phase.id);
       setPrompt(phase.prompt);
       setPhaseStatusMap((prev) => ({ ...prev, [phase.id]: 'running' }));
-      setBusyMessage(
-        `Fase ${completed + 1}/${sequentialPhases.length}: ${phase.title} genereren via ${model}...`
-      );
 
       let ok = false;
       let lastErr = '';
 
-      for (let attempt = 1; attempt <= 2 && !ok && !allPhasesCancelRef.current; attempt++) {
-        try {
-          const res = await fetch('/api/gemini/code', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              model,
-              phaseTitle: phase.title,
-              prompt: phase.prompt,
-            }),
-          });
-          const rawText = await res.text();
-          let data: any;
-          try {
-            data = JSON.parse(rawText);
-          } catch {
-            throw new Error(`Ongeldig server-antwoord (HTTP ${res.status}): ${rawText.slice(0, 120)}`);
-          }
-          if (!res.ok) throw new Error(data.error || `${phase.title} mislukt.`);
-
-          totalFilesWritten += Array.isArray(data.writtenFiles) ? data.writtenFiles.length : 0;
-          await refreshWorkspace();
-          if (data.writtenFiles?.[0]) {
-            void openFile(data.writtenFiles[0]);
-          }
-          ok = true;
-        } catch (err: any) {
-          lastErr = err?.message || 'Onbekende fout';
-          if (attempt < 2) {
-            await new Promise((r) => setTimeout(r, 1500));
-          }
-        }
+      try {
+        const res = await executePhaseSubSteps({
+          phaseTitle: phase.title,
+          subSteps: phase.subSteps.map((s) => ({ label: s.label, prompt: s.prompt })),
+          prefixLabel: `Fase ${completed + 1}/${sequentialPhases.length}`,
+        });
+        totalFilesWritten += res.writtenFiles.length;
+        ok = !allPhasesCancelRef.current;
+      } catch (err: any) {
+        lastErr = err?.message || 'Onbekende fout';
       }
 
       if (allPhasesCancelRef.current && !ok) {
@@ -306,6 +488,7 @@ export const CodeBuilderTab: React.FC = () => {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Opslaan mislukt.');
+      cacheGeneratedFiles([{ path: activeFilePath, content: editorContent }]);
       setEditorDirty(false);
       setResultMessage(`Bestand opgeslagen: workspace/${activeFilePath}`);
       refreshWorkspace();
@@ -403,6 +586,7 @@ export const CodeBuilderTab: React.FC = () => {
                 type="button"
                 onClick={() => {
                   allPhasesCancelRef.current = true;
+                  abortControllerRef.current?.abort();
                 }}
                 className="px-4 py-2 rounded-md border border-rose-500/60 bg-rose-950/50 hover:bg-rose-950 text-rose-200 text-xs font-semibold transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
               >
@@ -511,10 +695,10 @@ export const CodeBuilderTab: React.FC = () => {
                 onChange={(e) => setModel(e.target.value)}
                 className="w-full bg-[#0B1120] border border-slate-700 rounded-md px-2.5 py-2 text-xs text-slate-100"
               >
-                <option value="gemini-3.8-flash">gemini-3.8-flash (Standaard 64K)</option>
+                <option value="gemini-helium">gemini-helium (Snel · Vercel-safe)</option>
+                <option value="gemini-4-neon">gemini-4-neon (Pro Coding)</option>
                 <option value="gemini-4-argon">gemini-4-argon</option>
                 <option value="gemini-4-hydrogen">gemini-4-hydrogen</option>
-                <option value="gemini-3.1-pro-preview">gemini-3.1-pro-preview</option>
               </select>
             </div>
 

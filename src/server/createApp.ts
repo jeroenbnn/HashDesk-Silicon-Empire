@@ -25,7 +25,11 @@ import {
   writeWorkspaceFile,
   type BuildCommandKey,
 } from './workspaceManager.js';
-import { generateImageAsset, generateWorkspaceCode } from './geminiService.js';
+import {
+  generateImageAsset,
+  generateWorkspaceCode,
+  streamWorkspaceCode,
+} from './geminiService.js';
 import {
   buildMacOsAppZip,
   generateGitHubMacOsWorkflow,
@@ -400,7 +404,68 @@ export function createApiApp(): express.Express {
     }
   });
 
-  // Gemini Code Generation
+  // Gemini Code Generation (SSE Streaming — prevents Vercel 504 FUNCTION_INVOCATION_TIMEOUT)
+  app.post('/api/gemini/code-stream', async (req, res) => {
+    const { model, phaseTitle, prompt } = req.body ?? {};
+    if (!prompt) {
+      res.status(400).json({ error: 'Opdracht prompt is verplicht.' });
+      return;
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    let closed = false;
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        closed = true;
+      }
+    });
+
+    const sendEvent = (event: string, data: unknown) => {
+      if (closed || res.writableEnded) return;
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+
+    sendEvent('status', {
+      message: `Verbinden met Gemini (${model || 'gemini-helium'})...`,
+    });
+
+    const heartbeat = setInterval(() => {
+      if (!closed && !res.writableEnded) {
+        res.write(': keepalive\n\n');
+      }
+    }, 3000);
+
+    try {
+      let lastSentChars = 0;
+      const result = await streamWorkspaceCode({
+        model: model || 'gemini-helium',
+        phaseTitle: phaseTitle || 'Vrije Opdracht',
+        prompt,
+        onProgress: (charsReceived) => {
+          if (charsReceived - lastSentChars >= 320 || lastSentChars === 0) {
+            lastSentChars = charsReceived;
+            sendEvent('progress', { chars: charsReceived });
+          }
+        },
+      });
+      clearInterval(heartbeat);
+      sendEvent('result', result);
+      res.end();
+    } catch (err: any) {
+      clearInterval(heartbeat);
+      sendEvent('error', {
+        error: err?.message || 'Code genereren via Gemini is mislukt.',
+      });
+      res.end();
+    }
+  });
+
+  // Gemini Code Generation (JSON endpoint)
   app.post('/api/gemini/code', async (req, res) => {
     try {
       const { model, phaseTitle, prompt } = req.body ?? {};

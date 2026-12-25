@@ -1,0 +1,272 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  USER
+  ADMIN
+  SUPER_ADMIN
+}
+
+enum Platform {
+  web
+  macos_dmg
+  macos_store
+  ios
+  ipados
+  android_play
+  android_apk
+}
+
+enum ShortlinkSessionStatus {
+  PENDING
+  COMPLETED
+  EXPIRED
+  FLAGGED
+}
+
+enum PayoutStatus {
+  PENDING_APPROVAL
+  AUTO_APPROVED
+  PAID
+  REJECTED
+}
+
+model User {
+  id                String             @id @default(uuid())
+  email             String             @unique
+  username          String?            @unique
+  passwordHash      String?
+  appleId           String?            @unique
+  googleId          String?            @unique
+  role              Role               @default(USER)
+  isBanned          Boolean            @default(false)
+  banReason         String?
+  twoFactorSecret   String?
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  devices           UserDevice[]
+  rigs              UserRig[]
+  datacenter        DatacenterState?
+  shortlinkSessions ShortlinkSession[]
+  adRewards         AdRewardLog[]
+  payoutRequests    PayoutRequest[]
+  auditLogs         AuditLog[]
+
+  @@index([isBanned])
+  @@index([createdAt])
+}
+
+model UserDevice {
+  id           String   @id @default(uuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  fingerprint  String
+  os           String
+  platform     Platform
+  pushToken    String?
+  isEmulator   Boolean  @default(false)
+  isVpnFlagged Boolean  @default(false)
+  lastIpHash   String?
+  lastSeenAt   DateTime @default(now())
+  createdAt    DateTime @default(now())
+
+  @@unique([userId, fingerprint])
+  @@index([fingerprint])
+  @@index([isEmulator, isVpnFlagged])
+}
+
+model MinerCatalog {
+  id         String    @id
+  name       String
+  tier       Int
+  hashrateHS Float
+  costHC     Float
+  heatPerSec Float
+  assetSlug  String
+  isActive   Boolean   @default(true)
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  userRigs   UserRig[]
+
+  @@index([tier, isActive])
+}
+
+model UserRig {
+  id         String       @id @default(uuid())
+  userId     String
+  user       User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  minerId    String
+  miner      MinerCatalog @relation(fields: [minerId], references: [id])
+  slotIndex  Int
+  level      Int          @default(1)
+  isActive   Boolean      @default(true)
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+
+  @@unique([userId, slotIndex])
+  @@index([userId, isActive])
+}
+
+model DatacenterState {
+  id               String    @id @default(uuid())
+  userId           String    @unique
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  level            Int       @default(1)
+  temp             Float     @default(24.0)
+  coolingLevel     Int       @default(1)
+  powerLevel       Int       @default(1)
+  offlineCapHours  Int       @default(4)
+  hcBalance        Float     @default(0)
+  satBalance       Int       @default(0)
+  totalBlocks      Int       @default(0)
+  blockProgress    Float     @default(0)
+  boostUntil       DateTime?
+  overclockUntil   DateTime?
+  lastCoolAt       DateTime?
+  lastIdleSync     DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([totalBlocks])
+  @@index([level])
+}
+
+model ShortlinkProvider {
+  id                   String             @id
+  name                 String
+  rewardSats           Int
+  rewardHC             Float
+  minCompletionSeconds Int                @default(15)
+  dailyLimitPerUser    Int                @default(5)
+  apiUrlTemplate       String?
+  platforms            Json
+  isActive             Boolean            @default(true)
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
+  sessions             ShortlinkSession[]
+
+  @@index([isActive])
+}
+
+model ShortlinkSession {
+  id           String                 @id @default(uuid())
+  token        String                 @unique @default(uuid())
+  userId       String
+  user         User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  providerId   String
+  provider     ShortlinkProvider      @relation(fields: [providerId], references: [id])
+  platform     Platform
+  ipHash       String
+  userAgent    String?
+  status       ShortlinkSessionStatus @default(PENDING)
+  startedAt    DateTime               @default(now())
+  completedAt  DateTime?
+  expiresAt    DateTime
+  rewardSats   Int                    @default(0)
+  rewardHC     Float                  @default(0)
+
+  @@index([userId, status])
+  @@index([providerId, startedAt])
+  @@index([expiresAt])
+}
+
+model AdRewardLog {
+  id          String   @id @default(uuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  adNetwork   String
+  placement   String
+  rewardType  String
+  rewardHC    Float    @default(0)
+  rewardSats  Int      @default(0)
+  platform    Platform
+  createdAt   DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([adNetwork, createdAt])
+}
+
+model SponsorBanner {
+  id          String   @id @default(uuid())
+  title       String
+  imageUrl    String
+  targetUrl   String
+  placement   String   @default("billboard")
+  platforms   Json
+  priority    Int      @default(0)
+  isActive    Boolean  @default(true)
+  startsAt    DateTime?
+  endsAt      DateTime?
+  impressions Int      @default(0)
+  clicks      Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([isActive, placement, priority])
+}
+
+model PayoutRequest {
+  id             String       @id @default(uuid())
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  amountSats     Int
+  lightningAddr  String
+  provider       String       @default("ZBD")
+  externalTxId   String?
+  status         PayoutStatus @default(PENDING_APPROVAL)
+  rejectionReason String?
+  reviewedBy     String?
+  reviewedAt     DateTime?
+  paidAt         DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@index([userId, status])
+  @@index([status, createdAt])
+}
+
+model LeaderboardSeason {
+  id          String    @id @default(uuid())
+  name        String
+  startsAt    DateTime
+  endsAt      DateTime
+  potSats     Int
+  isSettled   Boolean   @default(false)
+  settledAt   DateTime?
+  rankings    Json?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([isSettled, endsAt])
+}
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  userId     String?
+  user       User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  action     String
+  entityType String
+  entityId   String?
+  metadata   Json?
+  ipHash     String?
+  createdAt  DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([action, createdAt])
+  @@index([entityType, entityId])
+}
+
+model RemoteConfig {
+  id          String   @id @default(uuid())
+  key         String   @unique
+  value       Json
+  description String?
+  updatedBy   String?
+  updatedAt   DateTime @updatedAt
+  createdAt   DateTime @default(now())
+}
