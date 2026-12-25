@@ -1,7 +1,27 @@
 {
-  "updatedAt": "2026-12-24T23:50:54.926Z",
+  "updatedAt": "2026-12-25T00:11:41.219Z",
   "images": [],
   "animations": [
+    {
+      "name": "rig_heater_gen_legacy",
+      "category": "rigs",
+      "sheetPath": "game-client/assets/animations/rigs/rig_heater_gen_legacy_sheet.png",
+      "sheetUrl": "/workspace-assets/animations/rigs/rig_heater_gen_legacy_sheet.png",
+      "atlasPath": "game-client/assets/animations/rigs/rig_heater_gen_legacy_atlas.json",
+      "atlas": {
+        "name": "rig_heater_gen_legacy",
+        "category": "rigs",
+        "sheetFile": "rig_heater_gen_legacy_sheet.png",
+        "frameWidth": 256,
+        "frameHeight": 256,
+        "frameCount": 4,
+        "columns": 4,
+        "rows": 1,
+        "fps": 10,
+        "loop": true,
+        "updatedAt": "2026-12-25T00:11:28.852Z"
+      }
+    },
     {
       "name": "rig_quantum_silicon_monolith",
       "category": "rigs",

@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import crypto from 'node:crypto';
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -9,12 +10,14 @@ import {
   ensureWorkspaceInitialized,
   getWorkspaceTree,
   listAllWorkspaceFiles,
+  readAssetUrlAsBase64,
   readGameBible,
   readGameConfig,
   readWorkspaceFile,
   rebuildAssetManifest,
   runWhitelistedBuildCommand,
   saveAnimatedAsset,
+  savePreviewPng,
   saveStaticAsset,
   scaffoldBaseProject,
   writeGameConfig,
@@ -22,6 +25,26 @@ import {
   type BuildCommandKey,
 } from './src/server/workspaceManager';
 import { generateImageAsset, generateWorkspaceCode } from './src/server/geminiService';
+
+interface ImageJobRecord {
+  jobId: string;
+  status: 'pending' | 'done' | 'error';
+  createdAt: number;
+  previewUrl?: string;
+  mimeType?: string;
+  modelUsed?: string;
+  sizeBytes?: number;
+  error?: string;
+}
+
+const imageJobs = new Map<string, ImageJobRecord>();
+
+function pruneOldJobs() {
+  const cutoff = Date.now() - 30 * 60 * 1000;
+  for (const [id, job] of imageJobs.entries()) {
+    if (job.createdAt < cutoff) imageJobs.delete(id);
+  }
+}
 
 async function startServer() {
   ensureWorkspaceInitialized();
@@ -31,9 +54,9 @@ async function startServer() {
 
   app.use(express.json({ limit: '50mb' }));
 
-  // Serve saved workspace images & sprite sheets safely
+  // Serve saved workspace images, sprite sheets & previews safely
   const workspaceAssetsDir = path.resolve(WORKSPACE_ROOT, 'game-client/assets');
-  app.use('/workspace-assets', express.static(workspaceAssetsDir));
+  app.use('/workspace-assets', express.static(workspaceAssetsDir, { dotfiles: 'allow' }));
 
   // Health & context summary
   app.get('/api/studio/context', (_req, res) => {
@@ -89,12 +112,17 @@ async function startServer() {
 
   app.post('/api/assets/save-static', (req, res) => {
     try {
-      const { category, slug, base64Png } = req.body ?? {};
-      if (!slug || !base64Png) {
-        res.status(400).json({ error: 'Slug en PNG-data zijn verplicht.' });
+      const { category, slug, base64Png, sourceAssetUrl } = req.body ?? {};
+      if (!slug || (!base64Png && !sourceAssetUrl)) {
+        res.status(400).json({ error: 'Slug en PNG-data of previewUrl zijn verplicht.' });
         return;
       }
-      const saved = saveStaticAsset({ category: category || 'misc', slug, base64Png });
+      const saved = saveStaticAsset({
+        category: category || 'misc',
+        slug,
+        base64Png,
+        sourceAssetUrl,
+      });
       res.json(saved);
     } catch (err: any) {
       res.status(400).json({ error: err?.message || 'Opslaan mislukt.' });
@@ -103,25 +131,100 @@ async function startServer() {
 
   app.post('/api/assets/save-animation', (req, res) => {
     try {
-      const { category, slug, base64SheetPng, atlas } = req.body ?? {};
-      if (!slug || !base64SheetPng || !atlas) {
+      const { category, slug, base64SheetPng, sourceAssetUrl, atlas } = req.body ?? {};
+      if (!slug || (!base64SheetPng && !sourceAssetUrl) || !atlas) {
         res.status(400).json({ error: 'Slug, sprite sheet en atlas metadata zijn verplicht.' });
         return;
       }
-      const saved = saveAnimatedAsset({ category: category || 'rigs', slug, base64SheetPng, atlas });
+      const saved = saveAnimatedAsset({
+        category: category || 'rigs',
+        slug,
+        base64SheetPng,
+        sourceAssetUrl,
+        atlas,
+      });
       res.json(saved);
     } catch (err: any) {
       res.status(400).json({ error: err?.message || 'Animatie opslaan mislukt.' });
     }
   });
 
-  // Gemini Image & Animation Generation
-  app.post('/api/gemini/image', async (req, res) => {
+  // Async Gemini Image Generation Jobs (immune to reverse-proxy timeouts & large JSON payload limits)
+  app.post('/api/gemini/image-jobs', (req, res) => {
     try {
-      const { model, prompt, aspectRatio, imageSize, transparent, referenceBase64, task } = req.body ?? {};
+      const { model, prompt, aspectRatio, imageSize, transparent, referenceBase64, referenceUrl, task } =
+        req.body ?? {};
       if (!prompt && task !== 'UPSCALE') {
         res.status(400).json({ error: 'Prompt is verplicht.' });
         return;
+      }
+
+      pruneOldJobs();
+      const jobId = `img_${crypto.randomBytes(8).toString('hex')}`;
+      const job: ImageJobRecord = {
+        jobId,
+        status: 'pending',
+        createdAt: Date.now(),
+      };
+      imageJobs.set(jobId, job);
+
+      // Run Gemini generation asynchronously and save PNG straight to disk
+      (async () => {
+        try {
+          let resolvedRefBase64 = referenceBase64 as string | undefined;
+          if (!resolvedRefBase64 && typeof referenceUrl === 'string' && referenceUrl.startsWith('/workspace-assets/')) {
+            resolvedRefBase64 = readAssetUrlAsBase64(referenceUrl);
+          }
+
+          const result = await generateImageAsset({
+            model: model || 'gemini-nano-banana-3',
+            prompt: prompt || '',
+            aspectRatio: aspectRatio || '1:1',
+            imageSize: imageSize || '1K',
+            transparent: Boolean(transparent),
+            referenceBase64: resolvedRefBase64,
+            task,
+          });
+
+          const savedPreview = savePreviewPng(jobId, result.base64);
+          job.status = 'done';
+          job.previewUrl = savedPreview.previewUrl;
+          job.sizeBytes = savedPreview.sizeBytes;
+          job.mimeType = result.mimeType || 'image/png';
+          job.modelUsed = result.modelUsed;
+        } catch (err: any) {
+          job.status = 'error';
+          job.error = err?.message || 'Afbeelding genereren via Gemini is mislukt.';
+        }
+      })();
+
+      res.status(202).json({ jobId, status: 'pending' });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Kon generatietaak niet starten.' });
+    }
+  });
+
+  app.get('/api/gemini/image-jobs/:jobId', (req, res) => {
+    const job = imageJobs.get(req.params.jobId);
+    if (!job) {
+      res.status(404).json({ error: 'Generatietaak niet gevonden of verlopen.' });
+      return;
+    }
+    res.json(job);
+  });
+
+  // Synchronous fallback endpoint (also stores PNG on disk and returns compact previewUrl JSON)
+  app.post('/api/gemini/image', async (req, res) => {
+    try {
+      const { model, prompt, aspectRatio, imageSize, transparent, referenceBase64, referenceUrl, task } =
+        req.body ?? {};
+      if (!prompt && task !== 'UPSCALE') {
+        res.status(400).json({ error: 'Prompt is verplicht.' });
+        return;
+      }
+      let resolvedRefBase64 = referenceBase64 as string | undefined;
+      if (!resolvedRefBase64 && typeof referenceUrl === 'string' && referenceUrl.startsWith('/workspace-assets/')) {
+        resolvedRefBase64 = readAssetUrlAsBase64(referenceUrl);
       }
       const result = await generateImageAsset({
         model: model || 'gemini-nano-banana-3',
@@ -129,10 +232,17 @@ async function startServer() {
         aspectRatio: aspectRatio || '1:1',
         imageSize: imageSize || '1K',
         transparent: Boolean(transparent),
-        referenceBase64,
+        referenceBase64: resolvedRefBase64,
         task,
       });
-      res.json(result);
+      const jobId = `img_${crypto.randomBytes(8).toString('hex')}`;
+      const savedPreview = savePreviewPng(jobId, result.base64);
+      res.json({
+        previewUrl: savedPreview.previewUrl,
+        sizeBytes: savedPreview.sizeBytes,
+        mimeType: result.mimeType,
+        modelUsed: result.modelUsed,
+      });
     } catch (err: any) {
       const status = err?.status || 500;
       res.status(status >= 400 && status < 600 ? status : 500).json({
@@ -268,6 +378,22 @@ async function startServer() {
     }
     res.setHeader('Content-Type', target.mime);
     res.send(fs.readFileSync(target.abs, 'utf-8'));
+  });
+
+  // Ensure any unknown /api/* route or body-parser error always responds with JSON (never HTML)
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API route niet gevonden.' });
+  });
+
+  app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (req.path.startsWith('/api/')) {
+      const status = err?.status || err?.statusCode || 500;
+      res.status(status >= 400 && status < 600 ? status : 500).json({
+        error: err?.message || 'Interne API-fout.',
+      });
+      return;
+    }
+    next(err);
   });
 
   // Vite middleware in dev, static dist in production

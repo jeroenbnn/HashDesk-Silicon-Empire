@@ -91,10 +91,42 @@ export function readGameBible(): string {
   return fs.readFileSync(biblePath, 'utf-8');
 }
 
+export function savePreviewPng(jobId: string, base64Png: string): { previewUrl: string; sizeBytes: number } {
+  ensureWorkspaceInitialized();
+  const safeId = sanitizeSegment(jobId, 'preview');
+  const relPath = `game-client/assets/.previews/${safeId}.png`;
+  const absPath = resolveWorkspacePath(WORKSPACE_ROOT, relPath);
+  fs.mkdirSync(path.dirname(absPath), { recursive: true });
+  const cleaned = base64Png.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '');
+  const buf = Buffer.from(cleaned, 'base64');
+  fs.writeFileSync(absPath, buf);
+  return {
+    previewUrl: `/workspace-assets/.previews/${safeId}.png?t=${Date.now()}`,
+    sizeBytes: buf.length,
+  };
+}
+
+export function readAssetUrlAsBase64(assetUrl: string): string {
+  const cleanUrl = assetUrl.split('?')[0];
+  if (!cleanUrl.startsWith('/workspace-assets/')) {
+    throw new Error('Ongeldige workspace asset URL.');
+  }
+  const subPath = cleanUrl.replace(/^\/workspace-assets\//, '');
+  const absPath = resolveWorkspacePath(
+    resolveWorkspacePath(WORKSPACE_ROOT, 'game-client/assets'),
+    subPath
+  );
+  if (!fs.existsSync(absPath) || fs.statSync(absPath).isDirectory()) {
+    throw new Error('Referentie-asset niet gevonden op schijf.');
+  }
+  return fs.readFileSync(absPath).toString('base64');
+}
+
 export function saveStaticAsset(params: {
   category: string;
   slug: string;
-  base64Png: string;
+  base64Png?: string;
+  sourceAssetUrl?: string;
 }): { relativePath: string; url: string; manifest: AssetManifest } {
   ensureWorkspaceInitialized();
   const safeCat = sanitizeSegment(params.category, 'misc');
@@ -103,8 +135,15 @@ export function saveStaticAsset(params: {
   const absPath = resolveWorkspacePath(WORKSPACE_ROOT, relPath);
   fs.mkdirSync(path.dirname(absPath), { recursive: true });
 
-  const cleaned = params.base64Png.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '');
-  fs.writeFileSync(absPath, Buffer.from(cleaned, 'base64'));
+  if (params.sourceAssetUrl) {
+    const b64 = readAssetUrlAsBase64(params.sourceAssetUrl);
+    fs.writeFileSync(absPath, Buffer.from(b64, 'base64'));
+  } else if (params.base64Png) {
+    const cleaned = params.base64Png.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '');
+    fs.writeFileSync(absPath, Buffer.from(cleaned, 'base64'));
+  } else {
+    throw new Error('Geen PNG-data of previewUrl aangeleverd.');
+  }
   const manifest = rebuildAssetManifest();
   return {
     relativePath: relPath,
@@ -116,7 +155,8 @@ export function saveStaticAsset(params: {
 export function saveAnimatedAsset(params: {
   category: string;
   slug: string;
-  base64SheetPng: string;
+  base64SheetPng?: string;
+  sourceAssetUrl?: string;
   atlas: SpriteAtlasMetadata;
 }): { sheetPath: string; atlasPath: string; sheetUrl: string; manifest: AssetManifest } {
   ensureWorkspaceInitialized();
@@ -130,8 +170,15 @@ export function saveAnimatedAsset(params: {
   const atlasAbs = resolveWorkspacePath(WORKSPACE_ROOT, atlasRel);
   fs.mkdirSync(path.dirname(sheetAbs), { recursive: true });
 
-  const cleaned = params.base64SheetPng.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '');
-  fs.writeFileSync(sheetAbs, Buffer.from(cleaned, 'base64'));
+  if (params.sourceAssetUrl) {
+    const b64 = readAssetUrlAsBase64(params.sourceAssetUrl);
+    fs.writeFileSync(sheetAbs, Buffer.from(b64, 'base64'));
+  } else if (params.base64SheetPng) {
+    const cleaned = params.base64SheetPng.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '');
+    fs.writeFileSync(sheetAbs, Buffer.from(cleaned, 'base64'));
+  } else {
+    throw new Error('Geen sprite sheet PNG aangeleverd.');
+  }
 
   const finalAtlas: SpriteAtlasMetadata = {
     ...params.atlas,
@@ -161,6 +208,7 @@ export function rebuildAssetManifest(): AssetManifest {
   const scanImages = (dir: string, category: string) => {
     if (!fs.existsSync(dir)) return;
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name.startsWith('.')) continue;
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) {
         scanImages(full, entry.name);
@@ -184,6 +232,7 @@ export function rebuildAssetManifest(): AssetManifest {
   const scanAnimations = (dir: string, category: string) => {
     if (!fs.existsSync(dir)) return;
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name.startsWith('.')) continue;
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) {
         scanAnimations(full, entry.name);
@@ -233,7 +282,12 @@ export function getWorkspaceTree(dirAbs = WORKSPACE_ROOT): FileTreeNode[] {
   const nodes: FileTreeNode[] = [];
 
   for (const entry of entries) {
-    if (entry.name === 'node_modules' || entry.name === '.git' || entry.name === '.dart_tool') {
+    if (
+      entry.name === 'node_modules' ||
+      entry.name === '.git' ||
+      entry.name === '.dart_tool' ||
+      entry.name.startsWith('.')
+    ) {
       continue;
     }
     const full = path.join(dirAbs, entry.name);

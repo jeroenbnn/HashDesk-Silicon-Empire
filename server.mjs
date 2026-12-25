@@ -6,10 +6,13 @@
  */
 
 import http from 'node:http';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+
+const imageJobs = new Map();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -506,9 +509,50 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { sheetPath: sheetRel, atlasPath: atlasRel, manifest: rebuildManifest() });
     }
 
+    if (req.method === 'POST' && pathname === '/api/gemini/image-jobs') {
+      const body = await readJsonBody(req);
+      const jobId = 'img_' + crypto.randomBytes(8).toString('hex');
+      const job = { jobId, status: 'pending', createdAt: Date.now() };
+      imageJobs.set(jobId, job);
+      (async () => {
+        try {
+          const result = await callGeminiRestImage(body);
+          const rel = `game-client/assets/.previews/${jobId}.png`;
+          const abs = resolveSafePath(WORKSPACE_ROOT, rel);
+          fs.mkdirSync(path.dirname(abs), { recursive: true });
+          fs.writeFileSync(abs, Buffer.from(result.base64, 'base64'));
+          job.status = 'done';
+          job.previewUrl = `/workspace-assets/.previews/${jobId}.png?t=${Date.now()}`;
+          job.mimeType = result.mimeType;
+          job.modelUsed = result.modelUsed;
+        } catch (e) {
+          job.status = 'error';
+          job.error = e?.message || 'Genereren mislukt';
+        }
+      })();
+      return sendJson(res, 202, { jobId, status: 'pending' });
+    }
+
+    if (req.method === 'GET' && pathname.startsWith('/api/gemini/image-jobs/')) {
+      const jobId = pathname.replace('/api/gemini/image-jobs/', '');
+      const job = imageJobs.get(jobId);
+      if (!job) return sendJson(res, 404, { error: 'Taak niet gevonden.' });
+      return sendJson(res, 200, job);
+    }
+
     if (req.method === 'POST' && pathname === '/api/gemini/image') {
       const body = await readJsonBody(req);
-      return sendJson(res, 200, await callGeminiRestImage(body));
+      const result = await callGeminiRestImage(body);
+      const jobId = 'img_' + crypto.randomBytes(8).toString('hex');
+      const rel = `game-client/assets/.previews/${jobId}.png`;
+      const abs = resolveSafePath(WORKSPACE_ROOT, rel);
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      fs.writeFileSync(abs, Buffer.from(result.base64, 'base64'));
+      return sendJson(res, 200, {
+        previewUrl: `/workspace-assets/.previews/${jobId}.png?t=${Date.now()}`,
+        mimeType: result.mimeType,
+        modelUsed: result.modelUsed,
+      });
     }
 
     if (req.method === 'POST' && pathname === '/api/gemini/code') {
