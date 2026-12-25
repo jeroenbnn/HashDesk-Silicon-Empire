@@ -1,6 +1,6 @@
-import { GAME_BIBLE_MARKDOWN, type GameConfig } from './gameBible';
-import { sanitizeSegment } from './workspacePaths';
-import { buildZipArchive, type ZipEntryInput } from './zipBuilder';
+import { GAME_BIBLE_MARKDOWN, type GameConfig } from './gameBible.js';
+import { sanitizeSegment } from './workspacePaths.js';
+import { buildZipArchive, type ZipEntryInput } from './zipBuilder.js';
 
 export interface BundledAssetFile {
   /** Relative path under game-client/assets/, e.g. animations/rigs/rig_heater_gen_legacy_sheet.png */

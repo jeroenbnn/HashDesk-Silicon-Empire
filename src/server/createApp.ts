@@ -1,4 +1,3 @@
-import 'dotenv/config';
 import crypto from 'node:crypto';
 import express from 'express';
 import fs from 'node:fs';
@@ -25,15 +24,15 @@ import {
   writeGameConfig,
   writeWorkspaceFile,
   type BuildCommandKey,
-} from './workspaceManager';
-import { generateImageAsset, generateWorkspaceCode } from './geminiService';
+} from './workspaceManager.js';
+import { generateImageAsset, generateWorkspaceCode } from './geminiService.js';
 import {
   buildMacOsAppZip,
   generateGitHubMacOsWorkflow,
   type BundledAssetFile,
   type MacOsBundleManifest,
-} from '../lib/macosAppBundler';
-import { sanitizeSegment } from '../lib/workspacePaths';
+} from '../lib/macosAppBundler.js';
+import { sanitizeSegment } from '../lib/workspacePaths.js';
 
 interface ImageJobRecord {
   jobId: string;
@@ -163,7 +162,24 @@ export function createApiApp(): express.Express {
   ensureWorkspaceInitialized();
 
   const app = express();
-  app.use(express.json({ limit: '50mb' }));
+  const jsonParser = express.json({ limit: '50mb' });
+  app.use((req, res, next) => {
+    // Vercel serverless runtimes may pre-parse req.body before invoking the handler;
+    // skip express.json() in that case so it never hangs waiting on an already-consumed stream.
+    if (req.body && typeof req.body === 'object' && !Buffer.isBuffer(req.body)) {
+      next();
+      return;
+    }
+    jsonParser(req, res, next);
+  });
+
+  app.get('/api/health', (_req, res) => {
+    res.json({
+      ok: true,
+      runtime: IS_VERCEL ? 'vercel' : 'node',
+      geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
+    });
+  });
 
   // Serve saved workspace images, sprite sheets & previews safely
   const workspaceAssetsDir = path.resolve(WORKSPACE_ROOT, 'game-client/assets');

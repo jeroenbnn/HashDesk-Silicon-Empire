@@ -5,7 +5,7 @@ import {
   readGameConfig,
   rebuildAssetManifest,
   writeWorkspaceFile,
-} from './workspaceManager';
+} from './workspaceManager.js';
 
 function createClients() {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -124,15 +124,29 @@ export async function generateImageAsset(params: {
       responseFormat.background = 'transparent';
     }
 
-    const interaction = await (imageBetaAi.interactions.create as (req: unknown) => Promise<any>)({
-      model: 'gemini-nano-banana-3',
-      input: inputBlocks.length === 1 ? params.prompt : inputBlocks,
-      response_format: responseFormat,
-      store: false,
-    });
+    try {
+      const interaction = await (imageBetaAi.interactions.create as (req: unknown) => Promise<any>)({
+        model: 'gemini-nano-banana-3',
+        input: inputBlocks.length === 1 ? params.prompt : inputBlocks,
+        response_format: responseFormat,
+        store: false,
+      });
 
-    const img = extractImageFromInteraction(interaction);
-    return { ...img, modelUsed: modelId };
+      const img = extractImageFromInteraction(interaction);
+      return { ...img, modelUsed: modelId };
+    } catch (primaryErr: any) {
+      const msg = String(primaryErr?.message || '');
+      const status = Number(primaryErr?.status || primaryErr?.statusCode || 0);
+      const isModelUnavailable =
+        status === 404 ||
+        status === 400 ||
+        /not found|not supported|unknown model|interactions/i.test(msg);
+      if (!isModelUnavailable) {
+        throw primaryErr;
+      }
+      // Graceful fallback for external Vercel API keys without gemini-nano-banana-3 interactions access
+      return generateImageViaGenerateContentFallback(ai, params);
+    }
   }
 
   // gemini-3.1-flash-lite-image / gemini-3-pro-image (no background or task fields)
@@ -149,15 +163,78 @@ export async function generateImageAsset(params: {
     responseFormat.image_size = params.imageSize || '1K';
   }
 
-  const interaction = await (ai.interactions.create as (req: unknown) => Promise<any>)({
-    model: modelId,
-    input: inputBlocks.length === 1 ? params.prompt : inputBlocks,
-    response_format: responseFormat,
-    store: false,
-  });
+  try {
+    const interaction = await (ai.interactions.create as (req: unknown) => Promise<any>)({
+      model: modelId,
+      input: inputBlocks.length === 1 ? params.prompt : inputBlocks,
+      response_format: responseFormat,
+      store: false,
+    });
 
-  const img = extractImageFromInteraction(interaction);
-  return { ...img, modelUsed: modelId };
+    const img = extractImageFromInteraction(interaction);
+    return { ...img, modelUsed: modelId };
+  } catch (err: any) {
+    const msg = String(err?.message || '');
+    const status = Number(err?.status || err?.statusCode || 0);
+    if (status === 404 || status === 400 || /not found|not supported|interactions/i.test(msg)) {
+      return generateImageViaGenerateContentFallback(ai, params);
+    }
+    throw err;
+  }
+}
+
+async function generateImageViaGenerateContentFallback(
+  ai: GoogleGenAI,
+  params: {
+    prompt: string;
+    aspectRatio: string;
+    referenceBase64?: string;
+  }
+): Promise<{ base64: string; mimeType: string; modelUsed: string }> {
+  const parts: Array<Record<string, unknown>> = [];
+  if (params.referenceBase64) {
+    const cleanRef = params.referenceBase64.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '');
+    parts.push({
+      inlineData: {
+        mimeType: 'image/png',
+        data: cleanRef,
+      },
+    });
+  }
+  parts.push({ text: params.prompt });
+
+  const fallbackModels = ['gemini-2.5-flash-image', 'gemini-3.1-flash-image-preview'];
+  let lastError: unknown = null;
+
+  for (const fbModel of fallbackModels) {
+    try {
+      const response = await ai.models.generateContent({
+        model: fbModel,
+        contents: [{ role: 'user', parts: parts as any }],
+        config: {
+          responseModalities: ['IMAGE'],
+        },
+      });
+      const candidates = response.candidates ?? [];
+      for (const cand of candidates) {
+        for (const part of cand.content?.parts ?? []) {
+          const inline = (part as any).inlineData;
+          if (inline?.data) {
+            return {
+              base64: inline.data,
+              mimeType: inline.mimeType || 'image/png',
+              modelUsed: fbModel,
+            };
+          }
+        }
+      }
+    } catch (fbErr) {
+      lastError = fbErr;
+    }
+  }
+  throw lastError instanceof Error
+    ? lastError
+    : new Error('Geen afbeelding ontvangen via Gemini image modellen.');
 }
 
 function extractImageFromInteraction(interaction: any): { base64: string; mimeType: string } {

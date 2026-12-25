@@ -5,9 +5,9 @@ import {
   DEFAULT_GAME_CONFIG,
   GAME_BIBLE_MARKDOWN,
   type GameConfig,
-} from '../lib/gameBible';
-import { resolveWorkspacePath, sanitizeSegment } from '../lib/workspacePaths';
-import type { SpriteAtlasMetadata } from '../lib/spriteUtils';
+} from '../lib/gameBible.js';
+import { resolveWorkspacePath, sanitizeSegment } from '../lib/workspacePaths.js';
+import type { SpriteAtlasMetadata } from '../lib/spriteUtils.js';
 
 export const IS_VERCEL = process.env.VERCEL === '1' || process.env.VERCEL === 'true';
 
