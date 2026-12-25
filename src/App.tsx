@@ -5,6 +5,7 @@ import { EconomyTab } from './components/EconomyTab';
 import { CodeBuilderTab } from './components/CodeBuilderTab';
 import { SandboxBuildTab } from './components/SandboxBuildTab';
 import { ExportModal } from './components/ExportModal';
+import type { ClientAssetSnapshot } from './lib/macosDownload';
 
 type StudioTab = 'assets' | 'economy' | 'code' | 'sandbox';
 
@@ -13,15 +14,21 @@ export default function App() {
   const [config, setConfig] = useState<GameConfig>(DEFAULT_GAME_CONFIG);
   const [manifest, setManifest] = useState<ManifestAssetData | null>(null);
   const [exportOpen, setExportOpen] = useState<boolean>(false);
+  const [serverRuntime, setServerRuntime] = useState<'vercel' | 'node'>('node');
+  const [clientAssetsMap, setClientAssetsMap] = useState<Record<string, ClientAssetSnapshot>>({});
 
   useEffect(() => {
     Promise.all([
       fetch('/api/config').then((r) => (r.ok ? r.json() : null)),
       fetch('/api/assets/manifest').then((r) => (r.ok ? r.json() : null)),
+      fetch('/api/studio/context').then((r) => (r.ok ? r.json() : null)),
     ])
-      .then(([cfg, man]) => {
+      .then(([cfg, man, ctx]) => {
         if (cfg && cfg.global) setConfig(cfg);
         if (man) setManifest(man);
+        if (ctx?.runtime === 'vercel' || ctx?.runtime === 'node') {
+          setServerRuntime(ctx.runtime);
+        }
       })
       .catch(() => {
         // Fallback to default config in memory
@@ -38,6 +45,15 @@ export default function App() {
     if (!res.ok) throw new Error(data.error || 'Opslaan mislukt.');
     setConfig(data);
   }
+
+  function handleAssetCached(asset: ClientAssetSnapshot) {
+    setClientAssetsMap((prev) => ({
+      ...prev,
+      [`${asset.isAnimated ? 'anim' : 'img'}:${asset.category}/${asset.name}`]: asset,
+    }));
+  }
+
+  const clientAssetsList = Object.values(clientAssetsMap);
 
   return (
     <div className="min-h-screen bg-[#0B1120] text-slate-100 flex flex-col">
@@ -94,7 +110,7 @@ export default function App() {
               onClick={() => setExportOpen(true)}
               className="px-4 py-2 rounded-md bg-[#F7931A] hover:bg-[#EA850C] text-[#0B1120] text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
             >
-              Export macOS Suite
+              Download .app &amp; Vercel
             </button>
           </div>
         </div>
@@ -103,7 +119,11 @@ export default function App() {
       {/* Main Studio Viewport */}
       <main className="flex-1 max-w-[1440px] w-full mx-auto px-5 py-6">
         {activeTab === 'assets' && (
-          <AssetStudioTab manifest={manifest} onManifestUpdated={setManifest} />
+          <AssetStudioTab
+            manifest={manifest}
+            onManifestUpdated={setManifest}
+            onAssetCached={handleAssetCached}
+          />
         )}
         {activeTab === 'economy' && (
           <EconomyTab
@@ -114,11 +134,22 @@ export default function App() {
         )}
         {activeTab === 'code' && <CodeBuilderTab />}
         {activeTab === 'sandbox' && (
-          <SandboxBuildTab config={config} manifest={manifest} />
+          <SandboxBuildTab
+            config={config}
+            manifest={manifest}
+            onOpenMacOsDownload={() => setExportOpen(true)}
+          />
         )}
       </main>
 
-      <ExportModal open={exportOpen} onClose={() => setExportOpen(false)} />
+      <ExportModal
+        open={exportOpen}
+        onClose={() => setExportOpen(false)}
+        config={config}
+        manifest={manifest}
+        clientAssets={clientAssetsList}
+        serverRuntime={serverRuntime}
+      />
     </div>
   );
 }

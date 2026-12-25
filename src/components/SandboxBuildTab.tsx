@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Cpu,
+  Download,
   Flame,
   Globe,
   Laptop,
@@ -35,6 +36,7 @@ import type { ManifestAssetData } from './AssetStudioTab';
 interface SandboxBuildTabProps {
   config: GameConfig;
   manifest: ManifestAssetData | null;
+  onOpenMacOsDownload?: () => void;
 }
 
 interface ViewportProfile {
@@ -93,6 +95,7 @@ const BUILD_BUTTONS = [
 export const SandboxBuildTab: React.FC<SandboxBuildTabProps> = ({
   config,
   manifest,
+  onOpenMacOsDownload,
 }) => {
   const [viewportId, setViewportId] = useState<string>('macos_desktop');
   const activeViewport = VIEWPORTS.find((v) => v.id === viewportId) || VIEWPORTS[0];
@@ -1002,13 +1005,25 @@ export const SandboxBuildTab: React.FC<SandboxBuildTabProps> = ({
               Voert uitsluitend goedgekeurde commando&apos;s uit zonder shell-injectie (<code className="font-mono text-slate-300">shell: false</code>) in <code className="font-mono text-slate-300">./workspace/</code>.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setConsoleLog('')}
-            className="px-2.5 py-1 rounded border border-slate-700 text-xs text-slate-400 hover:text-white"
-          >
-            Wis Console
-          </button>
+          <div className="flex items-center gap-2">
+            {onOpenMacOsDownload && (
+              <button
+                type="button"
+                onClick={onOpenMacOsDownload}
+                className="px-3.5 py-1.5 rounded-md bg-[#F7931A] hover:bg-[#EA850C] text-[#0B1120] text-xs font-semibold transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Download macOS .app (.zip)</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setConsoleLog('')}
+              className="px-2.5 py-1.5 rounded border border-slate-700 text-xs text-slate-400 hover:text-white"
+            >
+              Wis Console
+            </button>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">

@@ -9,7 +9,11 @@ import {
 import { resolveWorkspacePath, sanitizeSegment } from '../lib/workspacePaths';
 import type { SpriteAtlasMetadata } from '../lib/spriteUtils';
 
-export const WORKSPACE_ROOT = path.resolve(process.cwd(), 'workspace');
+export const IS_VERCEL = process.env.VERCEL === '1' || process.env.VERCEL === 'true';
+
+export const WORKSPACE_ROOT = IS_VERCEL
+  ? path.resolve('/tmp', 'hashdesk-workspace')
+  : path.resolve(process.cwd(), 'workspace');
 
 export interface AssetManifest {
   updatedAt: string;
@@ -339,6 +343,55 @@ export function writeWorkspaceFile(relativePath: string, content: string): void 
   fs.writeFileSync(abs, content, 'utf-8');
 }
 
+export function collectWorkspaceAssetBuffers(): Array<{ relativeAssetPath: string; data: Buffer }> {
+  ensureWorkspaceInitialized();
+  const assetsRoot = resolveWorkspacePath(WORKSPACE_ROOT, 'game-client/assets');
+  const results: Array<{ relativeAssetPath: string; data: Buffer }> = [];
+
+  const walk = (dir: string) => {
+    if (!fs.existsSync(dir)) return;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name.startsWith('.')) continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+      } else if (entry.isFile() && (entry.name.endsWith('.png') || entry.name.endsWith('_atlas.json'))) {
+        const rel = path.relative(assetsRoot, full).replace(/\\/g, '/');
+        results.push({
+          relativeAssetPath: rel,
+          data: fs.readFileSync(full),
+        });
+      }
+    }
+  };
+
+  walk(path.join(assetsRoot, 'images'));
+  walk(path.join(assetsRoot, 'animations'));
+  return results;
+}
+
+export function collectWorkspaceSourceFiles(): Array<{ relativePath: string; content: string }> {
+  ensureWorkspaceInitialized();
+  const files = listAllWorkspaceFiles();
+  const allowedExts = new Set(['.ts', '.tsx', '.js', '.mjs', '.dart', '.yaml', '.yml', '.json', '.md', '.prisma', '.sql', '.html']);
+  const out: Array<{ relativePath: string; content: string }> = [];
+
+  for (const rel of files) {
+    if (rel.startsWith('game-client/assets/')) continue;
+    const ext = path.extname(rel).toLowerCase();
+    if (!allowedExts.has(ext)) continue;
+    try {
+      const abs = resolveWorkspacePath(WORKSPACE_ROOT, rel);
+      const stat = fs.statSync(abs);
+      if (stat.size > 256 * 1024) continue;
+      out.push({ relativePath: rel, content: fs.readFileSync(abs, 'utf-8') });
+    } catch {
+      // Skip unreadable file
+    }
+  }
+  return out;
+}
+
 export function scaffoldBaseProject(): string[] {
   ensureWorkspaceInitialized();
   const files: Record<string, string> = {
@@ -557,6 +610,15 @@ export async function runWhitelistedBuildCommand(
 
   ensureWorkspaceInitialized();
   onChunk(`=== ${spec.label} ===\n`);
+
+  if (IS_VERCEL) {
+    onChunk(
+      `[Vercel Serverless Runtime] Lokale CLI-builds (${commandKey}) draaien niet in een stateless Vercel container.\n` +
+      `Gebruik in plaats daarvan de knop "Download macOS .app (.zip)" om direct een werkende macOS-app te downloaden,\n` +
+      `of gebruik de meegeleverde GitHub Actions workflow (.github/workflows/build-macos-app.yml) voor Flutter builds in de cloud.\n`
+    );
+    return { exitCode: 0 };
+  }
 
   let overallCode = 0;
   for (const step of spec.steps) {

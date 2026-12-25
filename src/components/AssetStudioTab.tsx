@@ -62,6 +62,15 @@ export interface ManifestAssetData {
 interface AssetStudioTabProps {
   manifest: ManifestAssetData | null;
   onManifestUpdated: (manifest: ManifestAssetData) => void;
+  onAssetCached?: (asset: {
+    name: string;
+    category: string;
+    isAnimated: boolean;
+    dataUrl: string;
+    frameCount?: number;
+    fps?: number;
+    cellSize?: number;
+  }) => void;
 }
 
 type WorkflowMode = 'strip' | 'frame_by_frame' | 'static';
@@ -139,6 +148,7 @@ function autoAlignSpriteSheet(
 export const AssetStudioTab: React.FC<AssetStudioTabProps> = ({
   manifest,
   onManifestUpdated,
+  onAssetCached,
 }) => {
   const [selectedPreset, setSelectedPreset] = useState<AssetPreset>(ASSET_PRESETS[2]);
   const [workflow, setWorkflow] = useState<WorkflowMode>('strip');
@@ -311,7 +321,19 @@ export const AssetStudioTab: React.FC<AssetStudioTabProps> = ({
       }),
     });
     const started = await parseJsonSafe(startRes);
-    if (!startRes.ok || !started.jobId) {
+    if (!startRes.ok) {
+      throw new Error(started.error || 'Kon Gemini generatietaak niet starten.');
+    }
+
+    // Vercel serverless returns the finished job immediately in the POST response
+    if (started.status === 'done' && (started.inlineDataUrl || started.previewUrl)) {
+      return {
+        previewUrl: (started.inlineDataUrl || started.previewUrl) as string,
+        modelUsed: started.modelUsed || model,
+      };
+    }
+
+    if (!started.jobId) {
       throw new Error(started.error || 'Kon Gemini generatietaak niet starten.');
     }
 
@@ -325,8 +347,11 @@ export const AssetStudioTab: React.FC<AssetStudioTabProps> = ({
       if (!pollRes.ok) {
         throw new Error(job.error || 'Fout bij ophalen van generatiestatus.');
       }
-      if (job.status === 'done' && job.previewUrl) {
-        return { previewUrl: job.previewUrl, modelUsed: job.modelUsed || model };
+      if (job.status === 'done' && (job.inlineDataUrl || job.previewUrl)) {
+        return {
+          previewUrl: (job.inlineDataUrl || job.previewUrl) as string,
+          modelUsed: job.modelUsed || model,
+        };
       }
       if (job.status === 'error') {
         throw new Error(job.error || 'Gemini afbeelding genereren mislukt.');
@@ -504,6 +529,17 @@ export const AssetStudioTab: React.FC<AssetStudioTabProps> = ({
       });
       const data = await parseJsonSafe(res);
       if (!res.ok) throw new Error(data.error || 'Animatie opslaan mislukt.');
+      if (onAssetCached && params.sourceUrlOrData.startsWith('data:image/png;base64,')) {
+        onAssetCached({
+          name: params.slug,
+          category: params.category,
+          isAnimated: true,
+          dataUrl: params.sourceUrlOrData,
+          frameCount: params.frameCount,
+          fps: params.fps,
+          cellSize: params.cellSize,
+        });
+      }
       return data.manifest;
     }
 
@@ -519,6 +555,14 @@ export const AssetStudioTab: React.FC<AssetStudioTabProps> = ({
     });
     const data = await parseJsonSafe(res);
     if (!res.ok) throw new Error(data.error || 'Statisch asset opslaan mislukt.');
+    if (onAssetCached && params.sourceUrlOrData.startsWith('data:image/png;base64,')) {
+      onAssetCached({
+        name: params.slug,
+        category: params.category,
+        isAnimated: false,
+        dataUrl: params.sourceUrlOrData,
+      });
+    }
     return data.manifest;
   }
 
